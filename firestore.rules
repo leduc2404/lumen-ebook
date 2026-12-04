@@ -1,0 +1,33 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Per-account private library, progress, bookmarks, highlights and sessions.
+    match /users/{userId}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Public short share links (`#/s/{code}`).
+    match /shares/{code} {
+      allow read: if true;
+      allow create: if request.auth != null
+        && request.resource.data.ownerId == request.auth.uid;
+      allow delete: if request.auth != null
+        && resource.data.ownerId == request.auth.uid;
+      // Allow owners to edit metadata, or anyone to increment the view counter by 1.
+      allow update: if (request.auth != null && resource.data.ownerId == request.auth.uid)
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views'])
+          && request.resource.data.views == resource.data.views + 1
+        );
+
+      // Public chunked PDF slices belonging to a shared link.
+      match /chunks/{chunkId} {
+        allow read: if true;
+        allow create: if request.auth != null
+          && request.resource.data.ownerId == request.auth.uid;
+        allow update, delete: if request.auth != null
+          && resource.data.ownerId == request.auth.uid;
+      }
+    }
+  }
+}

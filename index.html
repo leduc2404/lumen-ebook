@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="Lumen — thư viện PDF cá nhân với trình đọc thông minh, ghi chú, tìm kiếm và hoạt động ngoại tuyến." />
+    <meta name="theme-color" content="#08080c" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f4f2ed" media="(prefers-color-scheme: light)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Lumen" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <title>Lumen — Đọc PDF thông minh</title>
+    <script>
+      ;(() => {
+        try {
+          const theme = localStorage.getItem('lumen.theme') || 'system'
+          const dark =
+            theme === 'dark' ||
+            (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+          document.documentElement.classList.toggle('dark', dark)
+          const accent = localStorage.getItem('lumen.accent')
+          if (accent) document.documentElement.dataset.accent = accent
+        } catch {
+          /* noop */
+        }
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
