@@ -13,13 +13,14 @@ import { Modal } from '@/components/ui/Modal'
 import { useAuth } from '@/lib/authContext'
 import { firebaseErrorMessage } from '@/lib/firebase'
 import { uploadBookToCloud } from '@/lib/cloudSync'
+import { formatBadgeMeta, isSupportedBookFile } from '@/lib/formats'
 import {
   ImporterContext,
   type ImportItem,
   type ImporterContextValue,
 } from '@/lib/importerContext'
-import { importPdfFile } from '@/lib/library'
-import { formatBytes, formatNumber, isPdfFile, uid } from '@/lib/utils'
+import { importBookFile } from '@/lib/library'
+import { formatBytes, formatNumber, uid } from '@/lib/utils'
 
 interface PendingFile {
   id: string
@@ -44,13 +45,10 @@ function isIncorrectPassword(error: unknown) {
   return (error as { code?: number } | null)?.code === 2
 }
 
-function fallbackPdfErrorMessage(error: unknown) {
-  if (error instanceof Error && error.message === 'Chỉ hỗ trợ tệp PDF.') {
-    return error.message
-  }
+function fallbackBookErrorMessage(error: unknown) {
   const name = (error as { name?: string } | null)?.name
   if (name === 'PasswordException') {
-    return 'Tệp PDF được bảo vệ bằng mật khẩu.'
+    return 'Tệp được bảo vệ bằng mật khẩu.'
   }
   if (name === 'InvalidPDFException') {
     return 'Tệp không phải là PDF hợp lệ hoặc đã bị hỏng.'
@@ -61,7 +59,10 @@ function fallbackPdfErrorMessage(error: unknown) {
   if (name === 'QuotaExceededError') {
     return 'Bộ nhớ thiết bị đã đầy. Hãy xoá bớt sách để thêm tệp mới.'
   }
-  return 'Không thể mở tệp PDF này. Vui lòng thử lại với tệp khác.'
+  if (error instanceof Error && error.message) {
+    return error.message
+  }
+  return 'Không thể mở tệp này. Vui lòng thử lại với tệp khác.'
 }
 
 export function ImportProvider({ children }: { children: ReactNode }) {
@@ -109,11 +110,11 @@ export function ImportProvider({ children }: { children: ReactNode }) {
 
         try {
           let password: string | undefined
-          let result: Awaited<ReturnType<typeof importPdfFile>> | null = null
+          let result: Awaited<ReturnType<typeof importBookFile>> | null = null
 
           while (!result) {
             try {
-              result = await importPdfFile(job.file, password, ownerIdRef.current)
+              result = await importBookFile(job.file, password, ownerIdRef.current)
             } catch (error) {
               if (!isPasswordException(error)) throw error
               const entered = await askPassword(
@@ -138,10 +139,12 @@ export function ImportProvider({ children }: { children: ReactNode }) {
             )
           } else {
             const activeUid = userUidRef.current
+            const badge = formatBadgeMeta(result.book.format)
+            const countUnit = badge.category === 'ebook' ? 'phần' : 'trang'
             toast.success(`Đã thêm “${result.book.title}”`, {
               description: activeUid
-                ? `${formatNumber(result.book.pageCount)} trang · Đang tải lên đám mây…`
-                : `${formatNumber(result.book.pageCount)} trang · ${formatBytes(result.book.size)}`,
+                ? `${badge.label} · ${formatNumber(result.book.pageCount)} ${countUnit} · Đang đồng bộ đám mây…`
+                : `${badge.label} · ${formatNumber(result.book.pageCount)} ${countUnit} · ${formatBytes(result.book.size)}`,
             })
             if (activeUid) {
               void uploadBookToCloud(result.book, activeUid)
@@ -162,7 +165,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
           }
           window.dispatchEvent(new Event('lumen:library-changed'))
         } catch (error) {
-          const message = fallbackPdfErrorMessage(error)
+          const message = fallbackBookErrorMessage(error)
           toast.error(`Không thể thêm “${job.file.name}”`, { description: message })
           setItems((previous) =>
             previous.map((item) =>
@@ -190,25 +193,25 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       const list = Array.from(files)
       if (list.length === 0) return
 
-      const rejected = list.filter((file) => !isPdfFile(file))
+      const rejected = list.filter((file) => !isSupportedBookFile(file))
       if (rejected.length > 0) {
         toast.error(
           rejected.length === 1
-            ? `“${rejected[0].name}” không phải tệp PDF`
-            : `${rejected.length} tệp không phải PDF đã bị bỏ qua`,
+            ? `“${rejected[0].name}” chưa thuộc định dạng hỗ trợ (PDF, EPUB, Kindle, CBZ/CBR/CBT/CB7)`
+            : `${rejected.length} tệp không hỗ trợ đã bị bỏ qua`,
         )
       }
 
-      const pdfs = list.filter(isPdfFile).filter((file) => {
+      const accepted = list.filter(isSupportedBookFile).filter((file) => {
         const alreadyQueued = queueRef.current.some(
           (job) => job.file.name === file.name && job.file.size === file.size,
         )
         return !alreadyQueued
       })
-      if (pdfs.length === 0) return
+      if (accepted.length === 0) return
 
       clearAutoTimer()
-      const pending: PendingFile[] = pdfs.map((file) => ({ id: uid(), file }))
+      const pending: PendingFile[] = accepted.map((file) => ({ id: uid(), file }))
       queueRef.current.push(...pending)
       setItems((previous) => {
         const active = previous.filter(

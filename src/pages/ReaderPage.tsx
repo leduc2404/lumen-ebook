@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AlertTriangle, ArrowLeft, Eye, EyeOff, Lock, RefreshCw, WifiOff } from 'lucide-react'
@@ -7,7 +7,11 @@ import { Reader } from '@/components/reader/Reader'
 import { BookCover } from '@/components/ui/BookCover'
 import { Button, Spinner } from '@/components/ui/Button'
 import { ensureBookBlob } from '@/lib/cloudSync'
+import type { ComicArchiveDocument } from '@/lib/comic'
 import { db } from '@/lib/db'
+import { ebookErrorMessage } from '@/lib/ebook'
+import type { FoliateBook } from '@/lib/foliate/view.js'
+import { bookCategory, bookFormat, formatBadgeMeta } from '@/lib/formats'
 import {
   forgetBookPassword,
   getRememberedPassword,
@@ -19,11 +23,20 @@ import {
 import { usePreferences, type ReaderTheme } from '@/lib/preferencesContext'
 import type { Book } from '@/lib/types'
 
+const EbookReader = lazy(() =>
+  import('@/components/reader/EbookReader').then((m) => ({ default: m.EbookReader })),
+)
+const ComicReader = lazy(() =>
+  import('@/components/reader/ComicReader').then((m) => ({ default: m.ComicReader })),
+)
+
 type LoadState =
   | { status: 'loading'; downloadPercent?: number }
   | { status: 'password'; incorrect: boolean }
   | { status: 'error'; message: string }
-  | { status: 'ready'; doc: PDFDocumentProxy }
+  | { status: 'ready-pdf'; doc: PDFDocumentProxy }
+  | { status: 'ready-ebook'; foliateBook: FoliateBook }
+  | { status: 'ready-comic'; archive: ComicArchiveDocument }
 
 export function ReaderPage() {
   const { bookId } = useParams()
@@ -70,7 +83,7 @@ function BookReader({
 
   useEffect(() => {
     let cancelled = false
-    let opened: Awaited<ReturnType<typeof openPdf>> | null = null
+    let cleanup: (() => void | Promise<void>) | null = null
 
     void (async () => {
       try {
@@ -78,14 +91,37 @@ function BookReader({
         const blob = await ensureBookBlob(latest, (percent) => {
           if (!cancelled) setState({ status: 'loading', downloadPercent: percent })
         })
-        const loaded = await openPdf(blob, { password })
-        if (cancelled) {
-          void loaded.destroy()
-          return
+        const format = bookFormat(latest)
+        const category = bookCategory(latest)
+
+        if (category === 'pdf') {
+          const loaded = await openPdf(blob, { password })
+          if (cancelled) {
+            void loaded.destroy()
+            return
+          }
+          if (password) rememberBookPassword(book.id, password)
+          cleanup = loaded.destroy
+          setState({ status: 'ready-pdf', doc: loaded.doc })
+        } else if (category === 'ebook') {
+          const { openFoliateBook } = await import('@/lib/ebook')
+          const foliateBook = await openFoliateBook(blob, latest.fileName, format)
+          if (cancelled) {
+            foliateBook.destroy?.()
+            return
+          }
+          cleanup = () => foliateBook.destroy?.()
+          setState({ status: 'ready-ebook', foliateBook })
+        } else {
+          const { openComicArchive } = await import('@/lib/comic')
+          const archive = await openComicArchive(blob, latest.fileName, password)
+          if (cancelled) {
+            archive.destroy()
+            return
+          }
+          cleanup = () => archive.destroy()
+          setState({ status: 'ready-comic', archive })
         }
-        if (password) rememberBookPassword(book.id, password)
-        opened = loaded
-        setState({ status: 'ready', doc: loaded.doc })
       } catch (error) {
         if (cancelled) return
         const pwKind = passwordErrorKind(error)
@@ -94,23 +130,40 @@ function BookReader({
           setState({ status: 'password', incorrect: pwKind === 'incorrect' })
           return
         }
+        const category = bookCategory(bookRef.current)
         setState({
           status: 'error',
           message:
             error instanceof Error && error.message === 'missing-file'
-              ? 'Tệp PDF của cuốn sách này không còn trên thiết bị.'
-              : pdfErrorMessage(error),
+              ? 'Tệp sách của cuốn này không còn trên thiết bị.'
+              : category === 'pdf'
+                ? pdfErrorMessage(error)
+                : ebookErrorMessage(error),
         })
       }
     })()
 
     return () => {
       cancelled = true
-      if (opened) void opened.destroy()
+      if (cleanup) void Promise.resolve(cleanup()).catch(() => undefined)
     }
   }, [book.id, password])
 
-  if (state.status === 'ready') return <Reader book={book} doc={state.doc} />
+  if (state.status === 'ready-pdf') return <Reader book={book} doc={state.doc} />
+  if (state.status === 'ready-ebook') {
+    return (
+      <Suspense fallback={<ReaderLoading theme={theme} />}>
+        <EbookReader book={book} foliateBook={state.foliateBook} />
+      </Suspense>
+    )
+  }
+  if (state.status === 'ready-comic') {
+    return (
+      <Suspense fallback={<ReaderLoading theme={theme} />}>
+        <ComicReader book={book} archive={state.archive} />
+      </Suspense>
+    )
+  }
 
   if (state.status === 'password') {
     const unlock = () => {
@@ -170,13 +223,14 @@ function BookReader({
   }
 
   if (state.status === 'error') {
+    const fmt = formatBadgeMeta(bookFormat(book))
     return (
       <ReaderStateScreen
         theme={theme}
         book={book}
         icon={<AlertTriangle size={22} className="text-amber-500" />}
         eyebrow="Không thể mở sách"
-        title="Tệp PDF gặp sự cố"
+        title={`Tệp ${fmt.label} gặp sự cố`}
         message={state.message}
         actions={
           <>
@@ -199,7 +253,7 @@ function BookReader({
       title={book.title}
       message={
         state.downloadPercent !== undefined
-          ? `Đang tải bản PDF về máy để đọc mượt và dùng ngoại tuyến (${state.downloadPercent}%)…`
+          ? `Đang tải bản ${formatBadgeMeta(bookFormat(book)).label} về máy để đọc mượt và dùng ngoại tuyến (${state.downloadPercent}%)…`
           : 'Lumen đang mở tài liệu và dựng các trang. Tệp lớn có thể mất vài giây.'
       }
       progress={state.downloadPercent}

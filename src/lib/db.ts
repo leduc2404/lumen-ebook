@@ -182,6 +182,7 @@ export async function saveReadingProgress(
   page: number,
   percent: number,
   scrollRatio: number,
+  extra?: { cfi?: string | null; chapterLabel?: string | null },
 ) {
   const clampedPercent = Math.min(1, Math.max(0, percent))
 
@@ -202,6 +203,11 @@ export async function saveReadingProgress(
         page,
         percent: clampedPercent,
         scrollRatio: Math.min(1, Math.max(0, scrollRatio)),
+        cfi: extra?.cfi !== undefined ? extra.cfi : (book.progress.cfi ?? null),
+        chapterLabel:
+          extra?.chapterLabel !== undefined
+            ? extra.chapterLabel
+            : (book.progress.chapterLabel ?? null),
         updatedAt: now,
       },
       status,

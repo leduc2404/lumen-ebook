@@ -16,6 +16,8 @@ import {
   uploadBytesResumable,
   type FirebaseStorage,
 } from 'firebase/storage'
+import { extensionForFormat, mimeTypeForFormat } from '@/lib/formats'
+import type { BookFormat } from '@/lib/types'
 
 export type CloudStorageProvider = 'firestore' | 'supabase' | 'firebase'
 
@@ -304,9 +306,12 @@ async function uploadToSupabase(
   uid: string,
   bookId: string,
   config: SupabaseConfig,
+  format?: BookFormat | null,
   onProgress?: (percent: number) => void,
 ): Promise<{ storagePath: string; cloudUrl: string }> {
-  const objectPath = `users/${uid}/books/${bookId}.pdf`
+  const ext = extensionForFormat(format)
+  const contentType = blob.type || mimeTypeForFormat(format)
+  const objectPath = `users/${uid}/books/${bookId}${ext}`
   const encodedPath = encodeStorageSegments(objectPath)
   const uploadEndpoint = `${config.url}/storage/v1/object/${encodeURIComponent(config.bucket)}/${encodedPath}`
 
@@ -316,7 +321,7 @@ async function uploadToSupabase(
     xhr.setRequestHeader('apikey', config.anonKey)
     xhr.setRequestHeader('Authorization', `Bearer ${config.anonKey}`)
     xhr.setRequestHeader('x-upsert', 'true')
-    xhr.setRequestHeader('Content-Type', 'application/pdf')
+    xhr.setRequestHeader('Content-Type', contentType)
 
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
@@ -409,7 +414,9 @@ export async function fetchHttpBlobWithProgress(
     }
   }
   onProgress(100)
-  return new Blob(chunks, { type: 'application/pdf' })
+  return new Blob(chunks, {
+    type: response.headers.get('content-type') || 'application/octet-stream',
+  })
 }
 
 export async function uploadPdfToFreeCloud(params: {
@@ -418,6 +425,7 @@ export async function uploadPdfToFreeCloud(params: {
   bookId: string
   title: string
   fileName: string
+  format?: BookFormat | null
   firestore: Firestore
   storage: FirebaseStorage
   onProgress?: (percent: number) => void
@@ -427,15 +435,24 @@ export async function uploadPdfToFreeCloud(params: {
   if (provider === 'supabase') {
     const config = readSupabaseConfig()
     if (config) {
-      return uploadToSupabase(params.blob, params.uid, params.bookId, config, params.onProgress)
+      return uploadToSupabase(
+        params.blob,
+        params.uid,
+        params.bookId,
+        config,
+        params.format,
+        params.onProgress,
+      )
     }
   }
 
   if (provider === 'firebase') {
-    const path = `users/${params.uid}/books/${params.bookId}.pdf`
+    const ext = extensionForFormat(params.format)
+    const contentType = params.blob.type || mimeTypeForFormat(params.format)
+    const path = `users/${params.uid}/books/${params.bookId}${ext}`
     const fileRef = storageRef(params.storage, path)
     const uploadTask = uploadBytesResumable(fileRef, params.blob, {
-      contentType: 'application/pdf',
+      contentType,
       customMetadata: {
         title: params.title.slice(0, 120),
         fileName: params.fileName.slice(0, 120),

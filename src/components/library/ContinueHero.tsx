@@ -13,10 +13,13 @@ import {
 } from 'lucide-react'
 import { BookCover } from '@/components/ui/BookCover'
 import { Button } from '@/components/ui/Button'
+import { bookCategory, bookFormat, formatBadgeMeta } from '@/lib/formats'
 import type { Book } from '@/lib/types'
 import { formatNumber, formatPercent, hexToRgba } from '@/lib/utils'
 
 export function ContinueHero({ book, onOpen }: { book: Book; onOpen: (book: Book) => void }) {
+  const fmt = formatBadgeMeta(bookFormat(book))
+  const unit = bookCategory(book) === 'ebook' ? 'phần' : 'trang'
   return (
     <section
       className="editorial-card relative isolate overflow-hidden rounded-[24px]"
@@ -57,15 +60,23 @@ export function ContinueHero({ book, onOpen }: { book: Book; onOpen: (book: Book
         </button>
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/20 bg-accent-soft px-3 py-1 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-accent-text">
               <Sparkles size={11} />
               {book.progress.percent > 0 ? 'Đang mở trên bàn đọc' : 'Ấn phẩm mới thêm'}
             </span>
+            <span
+              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[9.5px] font-bold tracking-wider ${fmt.badgeClass}`}
+            >
+              {fmt.label}
+              {book.comicMeta?.isManga ? ' · Manga' : ''}
+            </span>
             <span className="hidden text-[11px] tabular-nums text-muted sm:inline">
-              {book.progress.percent > 0
-                ? `Trang ${formatNumber(book.progress.page)} / ${formatNumber(book.pageCount)}`
-                : `${formatNumber(book.pageCount)} trang`}
+              {book.progress.chapterLabel
+                ? book.progress.chapterLabel
+                : book.progress.percent > 0
+                  ? `Trang ${formatNumber(book.progress.page)} / ${formatNumber(book.pageCount)}`
+                  : `${formatNumber(book.pageCount)} ${unit}`}
             </span>
           </div>
 
@@ -123,16 +134,17 @@ export function WelcomeHero({ onUpload }: { onUpload: () => void }) {
         <div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/20 bg-accent-soft px-3 py-1 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-accent-text">
             <BookOpen size={12} />
-            Phòng đọc PDF thế hệ mới
+            Đa định dạng · PDF · EPUB · Kindle · Manga
           </span>
           <h1 className="mt-4 max-w-xl font-display text-[34px] font-semibold leading-[1.12] tracking-[-0.025em] text-ink sm:text-[44px] lg:text-[48px]">
-            Không gian đọc sách
+            Không gian đọc sách &amp; truyện
             <br />
             <span className="text-gradient">yên tĩnh & thông minh.</span>
           </h1>
           <p className="mt-4 max-w-lg text-[14px] leading-relaxed text-muted">
-            Thêm tệp PDF, Lumen tự dựng bìa, nhớ chính xác trang đang đọc, dàn lại văn bản như
-            sách giấy và đồng hành cùng Trợ lý AI dịch, tóm tắt trực tiếp ngay trong từng trang.
+            Hỗ trợ trọn bộ chuẩn <strong>PDF, EPUB, Amazon Kindle (AZW3, MOBI, AZW, PRC), FB2</strong> và{' '}
+            <strong>Truyện tranh / Manga (CBZ, CBR, CBT, CB7)</strong> — tự nhận diện bìa, đọc RTL/Webtoon,
+            đồng bộ đám mây và Trợ lý AI ngay trong trang đọc.
           </p>
 
           <div className="mt-7 flex flex-wrap items-center gap-3.5">
@@ -142,11 +154,11 @@ export function WelcomeHero({ onUpload }: { onUpload: () => void }) {
               onClick={onUpload}
               className="h-11 px-6 text-[13.5px]"
             >
-              Thêm PDF đầu tiên
+              Thêm sách / truyện đầu tiên
             </Button>
             <span className="inline-flex items-center gap-1.5 text-[12px] text-muted">
               <HardDrive size={14} />
-              Kéo thả hoặc chọn nhiều tệp cùng lúc
+              Kéo thả nhiều tệp PDF, EPUB, AZW3, CBZ, CBR…
             </span>
           </div>
 

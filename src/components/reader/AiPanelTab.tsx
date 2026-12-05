@@ -71,6 +71,7 @@ interface AiPanelTabProps {
   onTogglePauseTranslation: () => void
   onCancelTranslation: () => void
   onClearTranslations: () => void
+  hidePdfTranslation?: boolean
 }
 
 type SetupMode = null | 'add' | 'edit'
@@ -146,6 +147,7 @@ export function AiPanelTab({
   onTogglePauseTranslation,
   onCancelTranslation,
   onClearTranslations,
+  hidePdfTranslation = false,
 }: AiPanelTabProps) {
   const {
     profiles,
@@ -716,20 +718,24 @@ export function AiPanelTab({
             disabled={busy}
             onClick={() => handleSummarize('book')}
           />
-          <QuickActionButton
-            icon={Languages}
-            label={`Dịch tr. ${currentPage}`}
-            disabled={Boolean(translationJob?.running)}
-            onClick={onTranslatePage}
-          />
-          <QuickActionButton
-            icon={Type}
-            label="Dịch cả sách"
-            hint="Chế độ Văn bản"
-            accent
-            disabled={Boolean(translationJob?.running)}
-            onClick={onTranslateBook}
-          />
+          {!hidePdfTranslation && (
+            <>
+              <QuickActionButton
+                icon={Languages}
+                label={`Dịch tr. ${currentPage}`}
+                disabled={Boolean(translationJob?.running)}
+                onClick={onTranslatePage}
+              />
+              <QuickActionButton
+                icon={Type}
+                label="Dịch cả sách"
+                hint="Chế độ Văn bản"
+                accent
+                disabled={Boolean(translationJob?.running)}
+                onClick={onTranslateBook}
+              />
+            </>
+          )}
         </div>
 
         {/* Live Translation status card */}

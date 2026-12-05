@@ -17,6 +17,7 @@ import {
 import { BookCover } from '@/components/ui/BookCover'
 import { ProgressRing } from '@/components/ui/ProgressRing'
 import { Dropdown, type DropdownOption } from '@/components/ui/Dropdown'
+import { bookCategory, bookFormat, formatBadgeMeta } from '@/lib/formats'
 import type { Book } from '@/lib/types'
 import { formatNumber, formatPercent, hexToRgba, relativeTime } from '@/lib/utils'
 
@@ -103,6 +104,9 @@ export function BookCard({ book, index = 0, ...actions }: BookCardProps) {
   const percent = book.progress.percent
   const showProgress = percent > 0
   const kindLabel = documentKindLabel(book)
+  const fmt = formatBadgeMeta(bookFormat(book))
+  const category = bookCategory(book)
+  const unitLabel = category === 'ebook' ? 'phần' : 'trang'
 
   return (
     <article
@@ -130,6 +134,10 @@ export function BookCard({ book, index = 0, ...actions }: BookCardProps) {
           </div>
 
           <div className="absolute left-2.5 top-2.5 flex items-center gap-1">
+            <span className="inline-flex h-6 items-center rounded-full border border-white/20 bg-black/50 px-2 text-[9px] font-bold tracking-wider text-white backdrop-blur-md">
+              {fmt.label}
+              {book.comicMeta?.isManga ? ' · RTL' : ''}
+            </span>
             {book.favorite === 1 && (
               <span className="flex h-6 w-6 items-center justify-center rounded-full border border-white/15 bg-black/35 text-rose-300 backdrop-blur-md">
                 <Heart size={11} className="fill-current" />
@@ -219,7 +227,8 @@ export function BookCard({ book, index = 0, ...actions }: BookCardProps) {
           </h3>
           <p className="mt-1 truncate text-[11.5px] text-muted">{book.author}</p>
           <p className="mt-1 truncate text-[10.5px] text-muted/80">
-            {formatNumber(book.pageCount)} trang{kindLabel ? ` · ${kindLabel}` : ''} ·{' '}
+            {formatNumber(book.pageCount)} {unitLabel}
+            {kindLabel ? ` · ${kindLabel}` : ''} ·{' '}
             {relativeTime(book.lastOpenedAt || book.addedAt)}
           </p>
         </div>
@@ -242,6 +251,7 @@ export function BookListRow({ book, index = 0, ...actions }: BookCardProps) {
   const percent = book.progress.percent
   const showProgress = percent > 0
   const kindLabel = documentKindLabel(book)
+  const fmt = formatBadgeMeta(bookFormat(book))
 
   return (
     <article
@@ -263,6 +273,11 @@ export function BookListRow({ book, index = 0, ...actions }: BookCardProps) {
             <h3 className="truncate font-display text-[15px] font-semibold tracking-[-0.01em] text-ink">
               {book.title}
             </h3>
+            <span
+              className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[8.5px] font-bold tracking-wider ${fmt.badgeClass}`}
+            >
+              {fmt.label}
+            </span>
             {book.favorite === 1 && <Heart size={11} className="shrink-0 fill-current text-rose-500" />}
             {kindLabel && (
               <span className="shrink-0 rounded-full bg-ink/[0.06] px-1.5 py-0.5 text-[8.5px] font-semibold uppercase tracking-wider text-muted">

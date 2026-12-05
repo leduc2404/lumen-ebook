@@ -51,10 +51,11 @@ import {
   toggleFavorite,
 } from '@/lib/db'
 import { firebaseErrorMessage } from '@/lib/firebase'
+import { bookCategory, SUPPORTED_FILE_ACCEPT } from '@/lib/formats'
 import { useImporter } from '@/lib/importerContext'
 import { renameBook } from '@/lib/library'
 import { usePreferences, type SortMode } from '@/lib/preferencesContext'
-import type { Book } from '@/lib/types'
+import type { Book, BookCategory } from '@/lib/types'
 import {
   BOOK_STATUS_LABEL,
   cn,
@@ -103,6 +104,7 @@ export function LibraryPage() {
 
   const [query, setQuery] = useState('')
   const [activeTag, setActiveTag] = useState<string | null>(null)
+  const [activeCategory, setActiveCategory] = useState<'all' | BookCategory>('all')
   const [dragging, setDragging] = useState(false)
   const [editingBook, setEditingBook] = useState<Book | null>(null)
   const [sharingBook, setSharingBook] = useState<Book | null>(null)
@@ -322,13 +324,17 @@ export function LibraryPage() {
         break
     }
 
+    if (activeCategory !== 'all') {
+      result = result.filter((book) => bookCategory(book) === activeCategory)
+    }
+
     if (activeTag) result = result.filter((book) => book.tags.includes(activeTag))
 
     const needle = normalizeText(query)
     if (needle) {
       result = result.filter((book) => {
         const haystack = normalizeText(
-          `${book.title} ${book.author} ${book.fileName} ${book.tags.join(' ')}`,
+          `${book.title} ${book.author} ${book.series ?? ''} ${book.fileName} ${book.tags.join(' ')}`,
         )
         return haystack.includes(needle)
       })
@@ -354,7 +360,18 @@ export function LibraryPage() {
     }
 
     return result
-  }, [books, shelf, activeTag, query, prefs.sort])
+  }, [books, shelf, activeCategory, activeTag, query, prefs.sort])
+
+  const categoryCounts = useMemo(() => {
+    const all = books ?? []
+    return {
+      pdf: all.filter((b) => bookCategory(b) === 'pdf').length,
+      ebook: all.filter((b) => bookCategory(b) === 'ebook').length,
+      comic: all.filter((b) => bookCategory(b) === 'comic').length,
+    }
+  }, [books])
+  const hasMultipleCategories =
+    [categoryCounts.pdf, categoryCounts.ebook, categoryCounts.comic].filter((n) => n > 0).length > 1
 
   const featured = useMemo(() => {
     if (!books || books.length === 0) return null
@@ -402,6 +419,7 @@ export function LibraryPage() {
   const hasActiveFilters = shelf !== 'all' || Boolean(activeTag) || Boolean(query)
   const clearFilters = () => {
     setShelf('all')
+    setActiveCategory('all')
     setActiveTag(null)
     setQuery('')
   }
@@ -411,7 +429,7 @@ export function LibraryPage() {
       <input
         ref={fileInputRef}
         type="file"
-        accept="application/pdf,.pdf"
+        accept={SUPPORTED_FILE_ACCEPT}
         multiple
         className="hidden"
         onChange={(event) => {
@@ -432,8 +450,8 @@ export function LibraryPage() {
             </h1>
             <p className="mt-2 text-[13px] text-muted">
               {counts.reading > 0
-                ? `Bạn đang mở ${counts.reading} cuốn sách trên bàn đọc.`
-                : 'Khám phá phòng đọc PDF cá nhân của riêng bạn.'}
+                ? `Bạn đang mở ${counts.reading} ấn phẩm trên bàn đọc.`
+                : 'Thư viện PDF, EPUB, Amazon Kindle và Truyện tranh cá nhân của bạn.'}
             </p>
           </div>
 
@@ -449,7 +467,7 @@ export function LibraryPage() {
               icon={<Plus size={16} />}
               className="hidden h-11 shrink-0 px-5 text-[13px] sm:inline-flex"
             >
-              Thêm PDF
+              Thêm sách
             </Button>
           </div>
         </div>
@@ -578,6 +596,40 @@ export function LibraryPage() {
               )
             })}
 
+            {hasMultipleCategories && (
+              <>
+                <span className="mx-1 h-5 w-px shrink-0 bg-line" />
+                {(
+                  [
+                    { id: 'all', label: 'Mọi định dạng', count: books.length },
+                    { id: 'pdf', label: 'PDF', count: categoryCounts.pdf },
+                    { id: 'ebook', label: 'EPUB / Kindle', count: categoryCounts.ebook },
+                    { id: 'comic', label: 'Truyện tranh', count: categoryCounts.comic },
+                  ] as const
+                )
+                  .filter((item) => item.id === 'all' || item.count > 0)
+                  .map((item) => {
+                    const active = activeCategory === item.id
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setActiveCategory(item.id)}
+                        className={cn(
+                          'flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium transition-all',
+                          active
+                            ? 'border-accent/35 bg-accent-soft text-accent-text'
+                            : 'border-line/80 bg-transparent text-muted hover:bg-surface/80 hover:text-ink-soft',
+                        )}
+                      >
+                        {item.label}
+                        <span className="tabular-nums opacity-70">{item.count}</span>
+                      </button>
+                    )
+                  })}
+              </>
+            )}
+
             {availableTags.length > 0 && <span className="mx-1 h-5 w-px shrink-0 bg-line" />}
 
             {availableTags.map(({ tag }) => {
@@ -648,7 +700,7 @@ export function LibraryPage() {
       <button
         type="button"
         onClick={openUploader}
-        aria-label="Thêm PDF"
+        aria-label="Thêm sách hoặc truyện"
         className="library-fab flex h-14 w-14 items-center justify-center rounded-full accent-gradient text-white shadow-[0_18px_40px_-12px_var(--accent)] transition-transform active:scale-95 md:hidden"
       >
         <Plus size={22} />
@@ -661,9 +713,11 @@ export function LibraryPage() {
               <Upload size={30} />
             </div>
             <p className="mt-6 text-center text-xl font-semibold tracking-tight text-ink sm:text-2xl">
-              Thả PDF để thêm vào thư viện
+              Thả sách hoặc truyện để thêm vào thư viện
             </p>
-            <p className="mt-2 text-center text-xs text-muted">Bạn có thể thả nhiều tệp cùng lúc</p>
+            <p className="mt-2 text-center text-xs text-muted">
+              Hỗ trợ PDF · EPUB · Amazon Kindle (AZW3, MOBI, AZW, PRC) · FB2 · Truyện tranh (CBZ, CBR, CBT, CB7)
+            </p>
           </div>
         </div>
       )}

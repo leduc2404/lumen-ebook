@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -21,19 +21,32 @@ import {
   fetchSharedBook,
   uploadBookToCloud,
 } from '@/lib/cloudSync'
+import type { ComicArchiveDocument } from '@/lib/comic'
 import { computeBlobSha256, db, findLocalReusableBlob, getBooksForOwner } from '@/lib/db'
+import { ebookErrorMessage } from '@/lib/ebook'
 import { firebaseErrorMessage, isFirebaseConfigured } from '@/lib/firebase'
+import type { FoliateBook } from '@/lib/foliate/view.js'
+import { bookCategory, bookFormat, formatBadgeMeta } from '@/lib/formats'
 import { openPdf, pdfErrorMessage } from '@/lib/pdf'
 import { usePreferences } from '@/lib/preferencesContext'
 import type { Book, SharedBookRecord } from '@/lib/types'
 import { formatBytes, formatNumber, uid } from '@/lib/utils'
+
+const EbookReader = lazy(() =>
+  import('@/components/reader/EbookReader').then((m) => ({ default: m.EbookReader })),
+)
+const ComicReader = lazy(() =>
+  import('@/components/reader/ComicReader').then((m) => ({ default: m.ComicReader })),
+)
 
 type ViewState =
   | { status: 'loading' }
   | { status: 'missing'; message: string }
   | { status: 'preview'; record: SharedBookRecord }
   | { status: 'downloading'; record: SharedBookRecord; percent: number }
-  | { status: 'reading'; book: Book; doc: PDFDocumentProxy }
+  | { status: 'reading-pdf'; book: Book; doc: PDFDocumentProxy }
+  | { status: 'reading-ebook'; book: Book; foliateBook: FoliateBook }
+  | { status: 'reading-comic'; book: Book; archive: ComicArchiveDocument }
 
 export function SharedBookPage() {
   const { code } = useParams()
@@ -115,16 +128,17 @@ export function SharedBookPage() {
       const { blob, contentHash } = await resolveSharedBlob(record, (percent) => {
         setState({ status: 'downloading', record, percent })
       })
-      const loaded = await openPdf(blob)
-      setOpenedCleanup(() => loaded.destroy)
-      const ephemeralBook: Book = {
+      const format = bookFormat(record)
+      const category = bookCategory(record)
+      const baseBook: Book = {
         id: `shared-${record.code}`,
         ownerId: 'shared',
+        format,
         title: record.title,
         author: record.author,
         fileName: record.fileName,
         size: record.size,
-        pageCount: loaded.doc.numPages,
+        pageCount: record.pageCount,
         cover: record.cover,
         accent: record.accent,
         tags: record.tags ?? [],
@@ -136,14 +150,45 @@ export function SharedBookPage() {
         finishedAt: null,
         language: null,
         subject: null,
+        series: record.series ?? null,
+        seriesIndex: record.seriesIndex ?? null,
+        comicMeta: record.comicMeta ?? null,
         insight: null,
         cloudUrl: record.downloadUrl,
         contentHash,
       }
-      setState({ status: 'reading', book: ephemeralBook, doc: loaded.doc })
+
+      if (category === 'pdf') {
+        const loaded = await openPdf(blob)
+        setOpenedCleanup(() => loaded.destroy)
+        setState({
+          status: 'reading-pdf',
+          book: { ...baseBook, pageCount: loaded.doc.numPages },
+          doc: loaded.doc,
+        })
+      } else if (category === 'ebook') {
+        const { openFoliateBook } = await import('@/lib/ebook')
+        const foliateBook = await openFoliateBook(blob, record.fileName, format)
+        setOpenedCleanup(() => async () => foliateBook.destroy?.())
+        setState({
+          status: 'reading-ebook',
+          book: { ...baseBook, pageCount: Math.max(1, foliateBook.sections?.length ?? record.pageCount) },
+          foliateBook,
+        })
+      } else {
+        const { openComicArchive } = await import('@/lib/comic')
+        const archive = await openComicArchive(blob, record.fileName)
+        setOpenedCleanup(() => async () => archive.destroy())
+        setState({
+          status: 'reading-comic',
+          book: { ...baseBook, pageCount: archive.pages.length },
+          archive,
+        })
+      }
     } catch (error) {
-      toast.error('Không thể mở tệp PDF được chia sẻ', {
-        description: pdfErrorMessage(error),
+      const category = bookCategory(record)
+      toast.error('Không thể mở tệp được chia sẻ', {
+        description: category === 'pdf' ? pdfErrorMessage(error) : ebookErrorMessage(error),
       })
       setState({ status: 'preview', record })
     }
@@ -173,6 +218,7 @@ export function SharedBookPage() {
       const newBook: Book = {
         id,
         ownerId,
+        format: bookFormat(record),
         title: record.title,
         author: record.author,
         fileName: record.fileName,
@@ -189,6 +235,9 @@ export function SharedBookPage() {
         finishedAt: null,
         language: null,
         subject: null,
+        series: record.series ?? null,
+        seriesIndex: record.seriesIndex ?? null,
+        comicMeta: record.comicMeta ?? null,
         insight: null,
         cloudStatus: 'local',
         contentHash,
@@ -235,8 +284,34 @@ export function SharedBookPage() {
     }
   }
 
-  if (state.status === 'reading') {
+  if (state.status === 'reading-pdf') {
     return <Reader book={state.book} doc={state.doc} />
+  }
+  if (state.status === 'reading-ebook') {
+    return (
+      <Suspense
+        fallback={
+          <div className="reader-shell flex h-dvh items-center justify-center">
+            <Spinner className="h-6 w-6" />
+          </div>
+        }
+      >
+        <EbookReader book={state.book} foliateBook={state.foliateBook} />
+      </Suspense>
+    )
+  }
+  if (state.status === 'reading-comic') {
+    return (
+      <Suspense
+        fallback={
+          <div className="reader-shell flex h-dvh items-center justify-center">
+            <Spinner className="h-6 w-6" />
+          </div>
+        }
+      >
+        <ComicReader book={state.book} archive={state.archive} />
+      </Suspense>
+    )
   }
 
   return (
@@ -359,7 +434,7 @@ export function SharedBookPage() {
                       onClick={() => void downloadSharedPdf(state.record)}
                       className="h-10 px-3.5"
                     >
-                      Tải PDF
+                      Tải {formatBadgeMeta(bookFormat(state.record)).label}
                     </Button>
                   )}
                 </div>

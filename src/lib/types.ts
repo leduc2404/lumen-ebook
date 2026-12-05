@@ -2,10 +2,38 @@ export type BookStatus = 'unread' | 'reading' | 'finished'
 
 export type CloudStatus = 'local' | 'uploading' | 'synced' | 'cloud-only' | 'error'
 
+export type BookFormat =
+  | 'pdf'
+  | 'epub'
+  | 'mobi'
+  | 'azw3'
+  | 'azw'
+  | 'fb2'
+  | 'cbz'
+  | 'cbr'
+  | 'cbt'
+  | 'cb7'
+
+export type BookCategory = 'pdf' | 'ebook' | 'comic'
+
+export interface ComicBookMeta {
+  isManga: boolean
+  readingDirection: 'rtl' | 'ltr'
+  blackAndWhite?: boolean
+  /** 0-based page indices explicitly marked DoublePage="true" in ComicInfo.xml. */
+  doublePages?: number[]
+  /** 0-based index of FrontCover from ComicInfo.xml (defaults to 0). */
+  frontCoverIndex?: number
+}
+
 export interface ReadingProgress {
   page: number
   percent: number
   scrollRatio: number
+  /** EPUB CFI / Foliate locator for reflowable ebooks (EPUB/MOBI/AZW3/FB2). */
+  cfi?: string | null
+  /** Human-readable chapter or section label at last reading position. */
+  chapterLabel?: string | null
   updatedAt: number
 }
 
@@ -42,6 +70,8 @@ export interface Book {
   id: string
   /** `'local'` for offline guest library, or Firebase user UID when signed in. */
   ownerId?: string
+  /** Underlying file format; defaults to `'pdf'` for legacy records. */
+  format?: BookFormat
   title: string
   author: string
   fileName: string
@@ -58,6 +88,11 @@ export interface Book {
   finishedAt: number | null
   language: string | null
   subject: string | null
+  publisher?: string | null
+  description?: string | null
+  series?: string | null
+  seriesIndex?: string | null
+  comicMeta?: ComicBookMeta | null
   insight?: DocumentInsight | null
   /** Cloud storage & sharing metadata. */
   cloudStatus?: CloudStatus
@@ -83,6 +118,8 @@ export interface Bookmark {
   bookId: string
   page: number
   label: string
+  /** Optional EPUB CFI locator for reflowable ebooks. */
+  cfi?: string | null
   createdAt: number
 }
 
@@ -103,6 +140,8 @@ export interface Highlight {
   text: string
   note: string
   rects: HighlightRect[]
+  /** Optional EPUB CFI locator for reflowable ebooks. */
+  cfi?: string | null
   createdAt: number
 }
 
@@ -128,6 +167,8 @@ export interface TocItem {
   id: string
   title: string
   page: number | null
+  /** Optional internal href/CFI for EPUB/Kindle books. */
+  href?: string | null
   depth: number
   children: TocItem[]
   /** True when the entry was rebuilt from the page layout instead of the PDF outline. */
@@ -140,6 +181,9 @@ export interface SearchHit {
   snippet: string
   start: number
   length: number
+  /** Optional EPUB CFI or chapter label for non-PDF books. */
+  cfi?: string | null
+  chapterLabel?: string | null
 }
 
 export interface SharedBookRecord {
@@ -147,6 +191,7 @@ export interface SharedBookRecord {
   bookId: string
   ownerId: string
   ownerName: string
+  format?: BookFormat
   title: string
   author: string
   fileName: string
@@ -155,6 +200,9 @@ export interface SharedBookRecord {
   cover: string
   accent: string
   tags: string[]
+  series?: string | null
+  seriesIndex?: string | null
+  comicMeta?: ComicBookMeta | null
   downloadUrl: string
   storagePath: string
   contentHash?: string | null

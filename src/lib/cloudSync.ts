@@ -66,6 +66,7 @@ export function buildShortShareUrl(code: string) {
 interface CloudBookDoc {
   id: string
   ownerId: string
+  format?: Book['format']
   title: string
   author: string
   fileName: string
@@ -82,6 +83,11 @@ interface CloudBookDoc {
   finishedAt: number | null
   language: string | null
   subject: string | null
+  publisher?: string | null
+  description?: string | null
+  series?: string | null
+  seriesIndex?: string | null
+  comicMeta?: Book['comicMeta']
   insight: Book['insight']
   storagePath: string
   cloudUrl: string
@@ -157,6 +163,7 @@ function bookToCloudDoc(
   return stripUndefined({
     id: book.id,
     ownerId: uid,
+    format: book.format ?? 'pdf',
     title: book.title,
     author: book.author,
     fileName: book.fileName,
@@ -173,6 +180,11 @@ function bookToCloudDoc(
     finishedAt: book.finishedAt ?? null,
     language: book.language ?? null,
     subject: book.subject ?? null,
+    publisher: book.publisher ?? null,
+    description: book.description ?? null,
+    series: book.series ?? null,
+    seriesIndex: book.seriesIndex ?? null,
+    comicMeta: book.comicMeta ?? null,
     insight: book.insight ?? null,
     storagePath,
     cloudUrl,
@@ -257,6 +269,7 @@ export async function uploadBookToCloud(
       bookId: book.id,
       title: book.title,
       fileName: book.fileName,
+      format: book.format ?? 'pdf',
       firestore: services.firestore,
       storage: services.storage,
       onProgress,
@@ -394,6 +407,7 @@ export async function pullCloudLibrary(
       const book: Book = {
         id: remote.id,
         ownerId: uid,
+        format: remote.format ?? 'pdf',
         title: remote.title,
         author: remote.author || 'Không rõ tác giả',
         fileName: remote.fileName || `${remote.title}.pdf`,
@@ -410,6 +424,11 @@ export async function pullCloudLibrary(
         finishedAt: remote.finishedAt ?? null,
         language: remote.language ?? null,
         subject: remote.subject ?? null,
+        publisher: remote.publisher ?? null,
+        description: remote.description ?? null,
+        series: remote.series ?? null,
+        seriesIndex: remote.seriesIndex ?? null,
+        comicMeta: remote.comicMeta ?? null,
         insight: remote.insight ?? null,
         cloudStatus: hasLocalBlob ? 'synced' : 'cloud-only',
         storagePath: remote.storagePath || null,
@@ -788,6 +807,7 @@ export async function createShareLink(
     bookId: syncedBook.id,
     ownerId: uid,
     ownerName: ownerName || 'Người dùng Lumen',
+    format: syncedBook.format ?? 'pdf',
     title: syncedBook.title,
     author: syncedBook.author,
     fileName: syncedBook.fileName,
@@ -796,6 +816,9 @@ export async function createShareLink(
     cover: syncedBook.cover && syncedBook.cover.length < 320_000 ? syncedBook.cover : '',
     accent: syncedBook.accent,
     tags: syncedBook.tags ?? [],
+    series: syncedBook.series ?? null,
+    seriesIndex: syncedBook.seriesIndex ?? null,
+    comicMeta: syncedBook.comicMeta ?? null,
     downloadUrl: shareDownloadUrl,
     storagePath: shareStoragePath,
     contentHash,

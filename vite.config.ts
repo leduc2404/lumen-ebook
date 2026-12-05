@@ -315,6 +315,14 @@ export default defineConfig({
             action: './#/',
             accept: {
               'application/pdf': ['.pdf'],
+              'application/epub+zip': ['.epub'],
+              'application/x-mobipocket-ebook': ['.mobi', '.prc'],
+              'application/vnd.amazon.ebook': ['.azw', '.azw3', '.kf8'],
+              'application/x-fictionbook+xml': ['.fb2', '.fbz'],
+              'application/vnd.comicbook+zip': ['.cbz'],
+              'application/vnd.comicbook-rar': ['.cbr'],
+              'application/x-cbt': ['.cbt'],
+              'application/x-cb7': ['.cb7'],
             },
           },
         ],
@@ -364,6 +372,9 @@ export default defineConfig({
     port: 4173,
     allowedHosts: true,
   },
+  optimizeDeps: {
+    exclude: ['node-unrar-js', '7z-wasm'],
+  },
   build: {
     target: 'es2022',
     rolldownOptions: {
@@ -374,6 +385,11 @@ export default defineConfig({
               name: 'firebase',
               test: /[\\/]node_modules[\\/](?:@?firebase|idb)[\\/]/,
               priority: 20,
+            },
+            {
+              name: 'archive-libs',
+              test: /[\\/]node_modules[\\/](?:@zip\.js|fflate|node-unrar-js|7z-wasm)[\\/]/,
+              priority: 18,
             },
             {
               name: 'react-vendor',
