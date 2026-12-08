@@ -146,7 +146,7 @@ export function ReaderPanel({
       )}
       <aside
         className={cn(
-          'reader-panel absolute inset-y-0 right-0 z-50 flex w-[90vw] flex-col border-l transition-[transform,max-width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          'reader-panel absolute inset-y-0 right-0 z-50 flex w-[90vw] flex-col border-l pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] transition-[transform,max-width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
           tab === 'ai' ? 'max-w-[440px]' : 'max-w-[380px]',
           open ? 'translate-x-0' : 'pointer-events-none translate-x-full',
         )}

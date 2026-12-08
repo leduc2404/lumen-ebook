@@ -21,11 +21,13 @@ import {
   Focus,
   GalleryVerticalEnd,
   Info,
+  Keyboard,
   LayoutGrid,
   List,
   Maximize2,
   Minimize2,
   Minus,
+  MoreHorizontal,
   Plus,
   RotateCcw,
   Settings2,
@@ -36,7 +38,9 @@ import {
 } from 'lucide-react'
 import { ShareBookModal } from '@/components/cloud/ShareBookModal'
 import { AiPanelTab } from '@/components/reader/AiPanelTab'
+import { MobileReaderDock, ReaderShortcutsModal } from '@/components/reader/ReaderChrome'
 import { Button, IconButton, Spinner } from '@/components/ui/Button'
+import { Dropdown, type DropdownOption } from '@/components/ui/Dropdown'
 import { Modal } from '@/components/ui/Modal'
 import type { PdfAgentContext } from '@/lib/aiPdfAgent'
 import { useAuth } from '@/lib/authContext'
@@ -154,9 +158,12 @@ export function ComicReader({ book, archive }: ComicReaderProps) {
   const [panelOpen, setPanelOpen] = useState(false)
   const [panelTab, setPanelTab] = useState<ComicTab>('chapters')
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [editingPage, setEditingPage] = useState(false)
   const [pageInput, setPageInput] = useState('')
+  const touchSwipeRef = useRef<{ x: number; y: number; at: number } | null>(null)
+  const lastSwipeAtRef = useRef(0)
 
   // Track wide landscape double-page scans (from ComicInfo.xml + live naturalWidth detection).
   const [widePages, setWidePages] = useState<Set<number>>(
@@ -438,12 +445,126 @@ export function ComicReader({ book, archive }: ComicReaderProps) {
   ])
 
   const backdropMeta = BACKDROP_STYLES[comicPrefs.backdrop]
-  const showBars = !focusMode || hudVisible
+  const immersive = isCompact || focusMode
+  const chromeBusy = settingsOpen || shortcutsOpen || panelOpen || shareOpen || editingPage
+  const showChrome = !immersive || hudVisible || chromeBusy
+  const progressPercent =
+    totalPages > 1 ? ((currentPage - 1) / (totalPages - 1)) * 100 : 100
   const activeSlot = spreads[currentSpreadIndex] ?? { pages: [currentPage - 1], isWideSpread: false }
   const orderedSpreadPages =
     direction === 'rtl' && activeSlot.pages.length === 2
       ? [activeSlot.pages[1], activeSlot.pages[0]]
       : activeSlot.pages
+
+  const togglePanelTab = (tab: ComicTab) => {
+    if (panelOpen && panelTab === tab) {
+      setPanelOpen(false)
+    } else {
+      setPanelTab(tab)
+      setPanelOpen(true)
+    }
+  }
+
+  const handleComicTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) return
+    touchSwipeRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+      at: Date.now(),
+    }
+  }
+
+  const handleComicTouchEnd = (e: React.TouchEvent) => {
+    const start = touchSwipeRef.current
+    touchSwipeRef.current = null
+    if (!start || e.changedTouches.length !== 1 || zoom > 1.05) return
+    const dx = e.changedTouches[0].clientX - start.x
+    const dy = e.changedTouches[0].clientY - start.y
+    const dt = Date.now() - start.at
+    if (dt < 550 && Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      lastSwipeAtRef.current = Date.now()
+      if (dx < 0) stepVisualRight()
+      else stepVisualLeft()
+    }
+  }
+
+  const handleComicSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (Date.now() - lastSwipeAtRef.current < 350) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    const relX = (e.clientX - rect.left) / Math.max(1, rect.width)
+    if (relX < 0.25) stepVisualLeft()
+    else if (relX > 0.75) stepVisualRight()
+    else if (immersive) setHudVisible((v) => !v)
+  }
+
+  const moreOptions: DropdownOption[] = [
+    {
+      label: 'Trang đơn',
+      icon: <BookOpen size={14} />,
+      checked: comicPrefs.viewMode === 'single',
+      onSelect: () => updateComicPrefs({ viewMode: 'single' }),
+    },
+    {
+      label: 'Trang đôi thông minh',
+      icon: <Columns2 size={14} />,
+      checked: comicPrefs.viewMode === 'spread',
+      onSelect: () => updateComicPrefs({ viewMode: 'spread' }),
+    },
+    {
+      label: 'Cuộn Webtoon liền mạch',
+      icon: <GalleryVerticalEnd size={14} />,
+      checked: comicPrefs.viewMode === 'webtoon',
+      onSelect: () => updateComicPrefs({ viewMode: 'webtoon' }),
+    },
+    {
+      label: 'Lưới trang (Gallery)',
+      icon: <LayoutGrid size={14} />,
+      checked: comicPrefs.viewMode === 'gallery',
+      onSelect: () => updateComicPrefs({ viewMode: 'gallery' }),
+    },
+    {
+      label: direction === 'rtl' ? 'Đổi sang Comic (Trái → Phải)' : 'Đổi sang Manga (Phải → Trái)',
+      icon: <ArrowLeftRight size={14} />,
+      onSelect: toggleDirection,
+      separatorBefore: true,
+    },
+    {
+      label: focusMode ? 'Thoát đọc tối giản (Z)' : 'Chế độ đọc tối giản (Z)',
+      icon: <Focus size={14} />,
+      checked: focusMode,
+      onSelect: () => {
+        const next = !focusMode
+        setFocusMode(next)
+        setHudVisible(!next)
+      },
+    },
+    {
+      label: fullscreen ? 'Thoát toàn màn hình' : 'Toàn màn hình (F)',
+      icon: fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />,
+      onSelect: () => void toggleFullscreen(),
+    },
+    {
+      label: 'Phím tắt trình đọc',
+      icon: <Keyboard size={14} />,
+      onSelect: () => setShortcutsOpen(true),
+    },
+    ...(isOwnedLibraryBook
+      ? [
+          {
+            label: 'Chia sẻ link truyện',
+            icon: <Share2 size={14} />,
+            onSelect: () => setShareOpen(true),
+            separatorBefore: true,
+          },
+        ]
+      : []),
+    {
+      label: `Tải tệp ${fmtMeta.label} xuống`,
+      icon: <Download size={14} />,
+      onSelect: () => void downloadBook(activeBook),
+      separatorBefore: !isOwnedLibraryBook,
+    },
+  ]
 
   const agentContext: PdfAgentContext = useMemo(
     () => ({
@@ -495,165 +616,145 @@ export function ComicReader({ book, archive }: ComicReaderProps) {
       className="reader-shell relative flex h-dvh flex-col overflow-hidden select-none"
       data-reader-theme={backdropMeta.tone === 'dark' ? 'night' : 'light'}
       data-tone={backdropMeta.tone}
-      style={{ background: backdropMeta.bg }}
+      data-focus={focusMode ? 'true' : 'false'}
+      data-chrome={immersive ? 'overlay' : 'inline'}
+      style={{
+        background: backdropMeta.bg,
+        ['--warmth' as string]: String(comicPrefs.warmth),
+      }}
     >
-      {/* Top Bar */}
+      {/* Unified Top Bar: clean on mobile (Back + Title + Bookmark + More), spacious on desktop */}
       <header
         className={cn(
-          'reader-surface z-30 flex h-[54px] shrink-0 items-center justify-between gap-2 border-b px-2.5 transition-all duration-200 sm:px-3.5',
-          !showBars && 'pointer-events-none -translate-y-full opacity-0',
+          'reader-surface z-30 flex h-[calc(54px+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b px-1.5 pt-[env(safe-area-inset-top)] transition-all duration-300 sm:gap-1.5 sm:px-3',
+          immersive && 'absolute inset-x-0 top-0 border-b-0 shadow-[0_20px_50px_-36px_rgba(0,0,0,0.75)]',
+          immersive && !showChrome && 'pointer-events-none -translate-y-[110%] opacity-0',
         )}
       >
-        <div className="flex min-w-0 items-center gap-1.5">
-          <Link
-            to="/"
-            className="reader-btn h-8 w-8 shrink-0"
-            title="Quay lại thư viện"
-            aria-label="Quay lại thư viện"
-          >
-            <ArrowLeft size={16} />
-          </Link>
-          <IconButton
-            className="reader-btn h-8 w-8 shrink-0"
-            label="Chương & thông tin truyện"
-            onClick={() => {
-              setPanelOpen((v) => !v)
-              if (!panelOpen) setPanelTab(archive.toc.length > 0 ? 'chapters' : 'info')
-            }}
-          >
-            <List size={16} />
-          </IconButton>
-          <div className="ml-1 min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span
-                className={cn(
-                  'hidden shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-bold tracking-wider sm:inline-flex',
-                  fmtMeta.badgeClass,
-                )}
-              >
-                {fmtMeta.label}
-              </span>
-              <h1 className="truncate text-[13px] font-semibold tracking-[-0.01em]">
-                {activeBook.title}
-              </h1>
-            </div>
-            <p className="truncate text-[10.5px] reader-muted">
-              {direction === 'rtl' ? 'Manga (Phải → Trái)' : 'Comic (Trái → Phải)'} · Trang{' '}
-              {formatNumber(currentPage)} / {formatNumber(totalPages)}
-            </p>
-          </div>
-        </div>
+        <Link
+          to="/"
+          className="reader-btn h-10 w-10 shrink-0"
+          title="Quay lại thư viện"
+          aria-label="Quay lại thư viện"
+        >
+          <ArrowLeft size={19} />
+        </Link>
 
-        <div className="flex shrink-0 items-center gap-1">
-          {/* View Mode Pill Switcher */}
-          <div className="hidden items-center rounded-full border border-[var(--reader-line)] bg-[var(--reader-hover)]/60 p-0.5 md:flex">
-            {(
-              [
-                { id: 'single', label: 'Đơn', icon: BookOpen },
-                { id: 'spread', label: 'Đôi', icon: Columns2 },
-                { id: 'webtoon', label: 'Webtoon', icon: GalleryVerticalEnd },
-                { id: 'gallery', label: 'Lưới', icon: LayoutGrid },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => updateComicPrefs({ viewMode: opt.id })}
-                className={cn(
-                  'inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition',
-                  comicPrefs.viewMode === opt.id
-                    ? 'bg-accent text-white shadow-xs'
-                    : 'reader-muted hover:text-current',
-                )}
-              >
-                <opt.icon size={12} />
-                <span>{opt.label}</span>
-              </button>
-            ))}
-          </div>
+        <IconButton
+          className="reader-btn hidden h-9 w-9 shrink-0 md:inline-flex"
+          label="Chương & thông tin truyện"
+          active={panelOpen && panelTab !== 'ai'}
+          data-active={panelOpen && panelTab !== 'ai'}
+          onClick={() => togglePanelTab(archive.toc.length > 0 ? 'chapters' : 'info')}
+        >
+          <List size={17} />
+        </IconButton>
 
-          <button
-            type="button"
-            onClick={toggleDirection}
-            title="Đổi chiều đọc Manga RTL / Comic LTR (D)"
-            className={cn(
-              'inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold transition',
-              direction === 'rtl'
-                ? 'border-violet-500/40 bg-violet-500/15 text-violet-400'
-                : 'border-[var(--reader-line)] bg-[var(--reader-hover)]/60 reader-muted hover:text-current',
-            )}
-          >
-            <ArrowLeftRight size={12} />
-            <span>{direction === 'rtl' ? 'RTL' : 'LTR'}</span>
-          </button>
-
-          <IconButton
-            className={cn('reader-btn h-8 w-8', currentBookmark && 'text-accent')}
-            label={currentBookmark ? 'Bỏ dấu trang (B)' : 'Đánh dấu trang (B)'}
-            onClick={() => void handleToggleBookmark()}
-          >
-            <BookmarkIcon size={15} fill={currentBookmark ? 'currentColor' : 'none'} />
-          </IconButton>
-
-          <button
-            type="button"
-            onClick={() => {
-              setPanelOpen(true)
-              setPanelTab('ai')
-            }}
-            className={cn(
-              'inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold transition',
-              panelOpen && panelTab === 'ai'
-                ? 'border-accent bg-accent text-white'
-                : 'border-[var(--reader-line)] bg-[var(--reader-hover)]/70 hover:bg-[var(--reader-hover)]',
-            )}
-          >
-            <Sparkles size={13} />
-            <span className="hidden sm:inline">AI</span>
-          </button>
-
-          <IconButton
-            className="reader-btn h-8 w-8"
-            label="Cài đặt hiển thị & bộ lọc ảnh"
-            onClick={() => setSettingsOpen(true)}
-          >
-            <Settings2 size={15} />
-          </IconButton>
-          {isOwnedLibraryBook && (
-            <IconButton
-              className="reader-btn hidden h-8 w-8 sm:inline-flex"
-              label="Chia sẻ truyện"
-              onClick={() => setShareOpen(true)}
+        <div className="min-w-0 flex-1 pr-1">
+          <div className="flex items-center gap-1.5">
+            <span
+              className={cn(
+                'hidden shrink-0 rounded-full border px-1.5 py-0.5 text-[8.5px] font-bold tracking-wider sm:inline-flex',
+                fmtMeta.badgeClass,
+              )}
             >
-              <Share2 size={15} />
-            </IconButton>
-          )}
-          <IconButton
-            className="reader-btn hidden h-8 w-8 sm:inline-flex"
-            label="Tải tệp gốc xuống"
-            onClick={() => void downloadBook(activeBook)}
-          >
-            <Download size={15} />
-          </IconButton>
-          <IconButton
-            className={cn('reader-btn hidden h-8 w-8 lg:inline-flex', focusMode && 'text-accent')}
-            label="Chế độ tập trung (Z)"
-            onClick={() => {
-              const next = !focusMode
-              setFocusMode(next)
-              setHudVisible(!next)
-            }}
-          >
-            <Focus size={15} />
-          </IconButton>
-          <IconButton
-            className="reader-btn hidden h-8 w-8 lg:inline-flex"
-            label="Toàn màn hình (F)"
-            onClick={() => void toggleFullscreen()}
-          >
-            {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-          </IconButton>
+              {fmtMeta.label}
+            </span>
+            <h1 className="truncate font-display text-[13.5px] font-semibold leading-tight tracking-[-0.01em]">
+              {activeBook.title}
+            </h1>
+          </div>
+          <p className="mt-0.5 truncate text-[10.5px] reader-muted">
+            {direction === 'rtl' ? 'Manga (RTL)' : 'Comic (LTR)'} · Trang{' '}
+            {formatNumber(currentPage)} / {formatNumber(totalPages)}
+          </p>
         </div>
+
+        {/* Desktop View Mode Pill Switcher */}
+        <div className="hidden items-center rounded-full border border-[var(--reader-line)] bg-[var(--reader-hover)]/60 p-0.5 lg:flex">
+          {(
+            [
+              { id: 'single', label: 'Đơn', icon: BookOpen },
+              { id: 'spread', label: 'Đôi', icon: Columns2 },
+              { id: 'webtoon', label: 'Webtoon', icon: GalleryVerticalEnd },
+              { id: 'gallery', label: 'Lưới', icon: LayoutGrid },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => updateComicPrefs({ viewMode: opt.id })}
+              className={cn(
+                'inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition',
+                comicPrefs.viewMode === opt.id
+                  ? 'bg-accent text-white shadow-xs'
+                  : 'reader-muted hover:text-current',
+              )}
+            >
+              <opt.icon size={12} />
+              <span>{opt.label}</span>
+            </button>
+          ))}
+        </div>
+
+        {/* Desktop controls (on mobile these live cleanly in MobileReaderDock!) */}
+        <button
+          type="button"
+          onClick={toggleDirection}
+          title="Đổi chiều đọc Manga RTL / Comic LTR (D)"
+          className={cn(
+            'reader-btn hidden h-9 shrink-0 items-center gap-1 border px-2.5 text-[11px] font-semibold md:inline-flex',
+            direction === 'rtl'
+              ? 'border-violet-500/40 bg-violet-500/15 text-violet-400'
+              : 'border-[var(--reader-line)] bg-[var(--reader-hover)]/60',
+          )}
+        >
+          <ArrowLeftRight size={13} />
+          <span>{direction === 'rtl' ? 'RTL' : 'LTR'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => togglePanelTab('ai')}
+          aria-label="Trợ lý AI"
+          data-active={panelOpen && panelTab === 'ai'}
+          className={cn(
+            'reader-btn hidden h-9 shrink-0 items-center gap-1.5 border px-2.5 text-[11.5px] font-semibold md:inline-flex',
+            panelOpen && panelTab === 'ai'
+              ? 'border-accent/40 bg-accent-soft text-accent-text'
+              : 'border-[var(--reader-line)] bg-[var(--reader-hover)]/70',
+          )}
+        >
+          <Sparkles size={14} className="text-accent-text" />
+          <span>AI</span>
+        </button>
+
+        <IconButton
+          className="reader-btn hidden h-9 w-9 md:inline-flex"
+          label="Cài đặt hiển thị & bộ lọc ảnh"
+          active={settingsOpen}
+          data-active={settingsOpen}
+          onClick={() => setSettingsOpen(true)}
+        >
+          <Settings2 size={17} />
+        </IconButton>
+
+        {/* Always-accessible Bookmark & More Menu */}
+        <IconButton
+          className={cn('reader-btn h-9 w-9 shrink-0', currentBookmark && 'text-accent')}
+          label={currentBookmark ? 'Bỏ dấu trang (B)' : 'Đánh dấu trang (B)'}
+          onClick={() => void handleToggleBookmark()}
+        >
+          <BookmarkIcon size={17} fill={currentBookmark ? 'currentColor' : 'none'} />
+        </IconButton>
+
+        <Dropdown
+          label="Tuỳ chọn khác"
+          options={moreOptions}
+          trigger={<MoreHorizontal size={18} />}
+          triggerClassName="reader-btn h-9 w-9 shrink-0 justify-center rounded-full"
+          menuClassName="w-64"
+        />
       </header>
 
       {/* Main Content Area */}
@@ -662,13 +763,9 @@ export function ComicReader({ book, archive }: ComicReaderProps) {
         {effectiveViewMode === 'single' && (
           <div
             className="relative flex min-w-0 flex-1 items-center justify-center overflow-auto"
-            onClick={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect()
-              const relX = (e.clientX - rect.left) / rect.width
-              if (relX < 0.28) stepVisualLeft()
-              else if (relX > 0.72) stepVisualRight()
-              else if (focusMode) setHudVisible((v) => !v)
-            }}
+            onClick={handleComicSurfaceClick}
+            onTouchStart={handleComicTouchStart}
+            onTouchEnd={handleComicTouchEnd}
             onDoubleClick={() => setZoom((z) => (z > 1.05 ? 1 : 1.75))}
           >
             <ComicPageImage
@@ -677,6 +774,7 @@ export function ComicReader({ book, archive }: ComicReaderProps) {
               pageIndex={currentPage - 1}
               fitMode={comicPrefs.fitMode}
               zoom={zoom}
+              immersive={immersive}
               filterStyle={imageFilterStyle}
               onDimensions={registerPageDimensions}
             />
@@ -692,13 +790,9 @@ export function ComicReader({ book, archive }: ComicReaderProps) {
         {effectiveViewMode === 'spread' && (
           <div
             className="relative flex min-w-0 flex-1 items-center justify-center overflow-auto p-2"
-            onClick={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect()
-              const relX = (e.clientX - rect.left) / rect.width
-              if (relX < 0.28) stepVisualLeft()
-              else if (relX > 0.72) stepVisualRight()
-              else if (focusMode) setHudVisible((v) => !v)
-            }}
+            onClick={handleComicSurfaceClick}
+            onTouchStart={handleComicTouchStart}
+            onTouchEnd={handleComicTouchEnd}
             onDoubleClick={() => setZoom((z) => (z > 1.05 ? 1 : 1.6))}
           >
             <div
@@ -716,6 +810,7 @@ export function ComicReader({ book, archive }: ComicReaderProps) {
                   fitMode={orderedSpreadPages.length === 2 ? 'height' : comicPrefs.fitMode}
                   zoom={1}
                   spreadHalf={orderedSpreadPages.length === 2}
+                  immersive={immersive}
                   filterStyle={imageFilterStyle}
                   onDimensions={registerPageDimensions}
                 />
@@ -740,7 +835,7 @@ export function ComicReader({ book, archive }: ComicReaderProps) {
             ref={webtoonContainerRef}
             className="min-w-0 flex-1 overflow-y-auto scroll-smooth"
             onClick={() => {
-              if (focusMode) setHudVisible((v) => !v)
+              if (immersive) setHudVisible((v) => !v)
             }}
           >
             <div
@@ -766,7 +861,7 @@ export function ComicReader({ book, archive }: ComicReaderProps) {
 
         {/* 4. Page Gallery / Thumbnail Overview Mode */}
         {effectiveViewMode === 'gallery' && (
-          <div className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">
+          <div className="min-w-0 flex-1 overflow-y-auto p-3 pt-[calc(64px+env(safe-area-inset-top))] pb-[calc(124px+env(safe-area-inset-bottom))] md:p-6">
             <div className="mx-auto grid max-w-[1280px] grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
               {archive.pages.map((page) => (
                 <GalleryThumbCard
@@ -776,7 +871,7 @@ export function ComicReader({ book, archive }: ComicReaderProps) {
                   active={page.index + 1 === currentPage}
                   onSelect={() => {
                     setCurrentPage(page.index + 1)
-                    updateComicPrefs({ viewMode: isCompact ? 'single' : 'single' })
+                    updateComicPrefs({ viewMode: 'single' })
                   }}
                 />
               ))}
@@ -784,45 +879,158 @@ export function ComicReader({ book, archive }: ComicReaderProps) {
           </div>
         )}
 
-        {/* Right Side Panel */}
-        {panelOpen && (
-          <aside className="reader-surface z-30 flex h-full w-full max-w-[380px] shrink-0 flex-col border-l shadow-2xl max-sm:absolute max-sm:inset-y-0 max-sm:right-0">
-            <div className="flex items-center justify-between gap-1 border-b border-[var(--reader-line)] px-2.5 py-2">
-              <div className="flex items-center gap-0.5 overflow-x-auto">
-                {(
-                  [
-                    { id: 'chapters', label: 'Chương', icon: List },
-                    { id: 'marks', label: 'Dấu', icon: BookmarkIcon },
-                    { id: 'info', label: 'Thông tin', icon: Info },
-                    { id: 'ai', label: 'AI', icon: Sparkles },
-                  ] as const
-                ).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setPanelTab(t.id)}
-                    className={cn(
-                      'inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition',
-                      panelTab === t.id
-                        ? 'bg-accent text-white'
-                        : 'reader-muted hover:bg-[var(--reader-hover)] hover:text-current',
-                    )}
-                  >
-                    <t.icon size={13} />
-                    <span>{t.label}</span>
-                  </button>
-                ))}
-              </div>
-              <IconButton
-                className="reader-btn h-8 w-8 shrink-0"
-                label="Đóng bảng"
-                onClick={() => setPanelOpen(false)}
-              >
-                <X size={15} />
-              </IconButton>
-            </div>
+        {/* Eye-care warmth overlay */}
+        <div className="reader-warmth" aria-hidden="true" />
 
-            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+        {/* Minimal focus progress indicator when HUD is hidden */}
+        {immersive && !showChrome && (
+          <>
+            <div
+              className="reader-focus-progress"
+              style={{ transform: `scaleX(${progressPercent / 100})` }}
+              aria-hidden="true"
+            />
+            <button
+              type="button"
+              onClick={() => setHudVisible(true)}
+              className="reader-focus-pill"
+              aria-label="Hiện thanh điều khiển"
+            >
+              <span className="tabular-nums">
+                {formatNumber(currentPage)}
+                <span className="opacity-50"> / {formatNumber(totalPages)}</span>
+              </span>
+              <span className="reader-focus-pill-track" aria-hidden="true">
+                <span style={{ width: `${progressPercent}%` }} />
+              </span>
+            </button>
+          </>
+        )}
+
+        {/* Mobile Thumb-Zone Bottom Dock */}
+        <MobileReaderDock
+          visible={showChrome}
+          progressPercent={progressPercent}
+          rangeMin={1}
+          rangeMax={totalPages}
+          rangeValue={currentPage}
+          rangeDir={direction}
+          onRangeChange={(val) => jumpToPage(val)}
+          progressLabel={`${currentPage}/${totalPages}`}
+          onTapProgress={() => togglePanelTab(archive.toc.length > 0 ? 'chapters' : 'info')}
+          onPrev={stepVisualLeft}
+          onNext={stepVisualRight}
+          prevLabel={direction === 'rtl' ? 'Trang tiếp theo' : 'Trang trước'}
+          nextLabel={direction === 'rtl' ? 'Trang trước' : 'Trang tiếp theo'}
+          actions={[
+            {
+              id: 'chapters',
+              label: 'Chương',
+              icon: <List size={17} />,
+              active: panelOpen && panelTab !== 'ai',
+              onClick: () => togglePanelTab(archive.toc.length > 0 ? 'chapters' : 'info'),
+            },
+            {
+              id: 'gallery',
+              label: effectiveViewMode === 'gallery' ? 'Đọc trang' : 'Lưới',
+              icon:
+                effectiveViewMode === 'gallery' ? (
+                  <BookOpen size={17} />
+                ) : (
+                  <LayoutGrid size={17} />
+                ),
+              active: effectiveViewMode === 'gallery',
+              onClick: () =>
+                updateComicPrefs({
+                  viewMode: effectiveViewMode === 'gallery' ? 'single' : 'gallery',
+                }),
+            },
+            {
+              id: 'dir',
+              label: direction === 'rtl' ? 'RTL' : 'LTR',
+              icon: <ArrowLeftRight size={17} />,
+              active: direction === 'rtl',
+              onClick: toggleDirection,
+            },
+            {
+              id: 'settings',
+              label: 'Giao diện',
+              icon: <Settings2 size={17} />,
+              active: settingsOpen,
+              onClick: () => setSettingsOpen(true),
+            },
+            {
+              id: 'ai',
+              label: 'AI',
+              icon: <Sparkles size={17} />,
+              active: panelOpen && panelTab === 'ai',
+              onClick: () => togglePanelTab('ai'),
+            },
+          ]}
+        />
+
+        {/* Backdrop Scrim for Mobile Panel */}
+        {panelOpen && (
+          <div
+            className="absolute inset-0 z-40 bg-black/45 backdrop-blur-[2px] animate-fade md:hidden"
+            onClick={() => setPanelOpen(false)}
+            aria-hidden="true"
+          />
+        )}
+
+        {/* Unified Right Side Panel */}
+        <aside
+          className={cn(
+            'reader-panel absolute inset-y-0 right-0 z-50 flex w-[90vw] max-w-[390px] flex-col border-l pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
+            panelOpen ? 'translate-x-0' : 'pointer-events-none translate-x-full',
+          )}
+          aria-label="Bảng điều hướng truyện"
+          aria-hidden={!panelOpen}
+        >
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--reader-line)] px-4 py-3">
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.16em] reader-muted">
+                {fmtMeta.label} · {direction === 'rtl' ? 'Manga RTL' : 'Comic LTR'}
+              </p>
+              <p className="mt-0.5 truncate font-display text-[14px] font-semibold">
+                Trang {formatNumber(currentPage)} / {formatNumber(totalPages)}
+              </p>
+            </div>
+            <IconButton
+              className="reader-btn h-8 w-8 shrink-0"
+              label="Đóng bảng"
+              onClick={() => setPanelOpen(false)}
+            >
+              <X size={16} />
+            </IconButton>
+          </div>
+
+          <div className="no-scrollbar flex shrink-0 border-b border-[var(--reader-line)]">
+            {(
+              [
+                { id: 'chapters', label: 'Chương', icon: List },
+                { id: 'marks', label: 'Dấu trang', icon: BookmarkIcon },
+                { id: 'info', label: 'Thông tin', icon: Info },
+                { id: 'ai', label: 'AI', icon: Sparkles },
+              ] as const
+            ).map((t) => {
+              const active = panelTab === t.id
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  data-active={active}
+                  onClick={() => setPanelTab(t.id)}
+                  className="reader-tab relative flex flex-1 flex-col items-center gap-1 py-2.5 transition-colors hover:text-[var(--reader-ink)]"
+                >
+                  <t.icon size={14.5} strokeWidth={active ? 2.2 : 1.75} />
+                  <span className="text-[9.5px] font-medium">{t.label}</span>
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
               {panelTab === 'chapters' && (
                 <div className="space-y-1.5">
                   {archive.toc.length > 0 ? (
@@ -995,14 +1203,14 @@ export function ComicReader({ book, archive }: ComicReaderProps) {
               )}
             </div>
           </aside>
-        )}
       </div>
 
-      {/* Bottom Scrubber Bar */}
+      {/* Desktop Bottom Scrubber Bar (hidden on mobile where MobileReaderDock lives) */}
       <footer
         className={cn(
-          'reader-surface z-30 flex h-[48px] shrink-0 items-center gap-3 border-t px-3 transition-all duration-200 sm:px-5',
-          !showBars && 'pointer-events-none translate-y-full opacity-0',
+          'reader-surface z-30 hidden h-[44px] shrink-0 items-center gap-3 border-t px-5 transition-all duration-200 md:flex',
+          immersive && 'absolute inset-x-0 bottom-0 border-t-0 shadow-[0_-18px_45px_-28px_rgba(0,0,0,0.55)]',
+          immersive && !showChrome && 'pointer-events-none translate-y-full opacity-0',
         )}
       >
         <button
@@ -1282,7 +1490,24 @@ export function ComicReader({ book, archive }: ComicReaderProps) {
                 className="w-full accent-[var(--accent)]"
               />
             </label>
-            <div className="flex items-center gap-2 pt-1">
+            <label className="block space-y-1">
+              <div className="flex justify-between text-[11px] text-muted">
+                <span>Ánh sáng ấm (dịu mắt ban đêm)</span>
+                <span className="tabular-nums">
+                  {comicPrefs.warmth === 0 ? 'Tắt' : `${Math.round(comicPrefs.warmth * 100)}%`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={comicPrefs.warmth}
+                onChange={(e) => updateComicPrefs({ warmth: Number(e.target.value) })}
+                className="w-full accent-[var(--accent)]"
+              />
+            </label>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
               <Button
                 size="sm"
                 variant={comicPrefs.grayscale ? 'primary' : 'secondary'}
@@ -1319,6 +1544,12 @@ export function ComicReader({ book, archive }: ComicReaderProps) {
         </div>
       </Modal>
 
+      <ReaderShortcutsModal
+        open={shortcutsOpen}
+        mode="comic"
+        onClose={() => setShortcutsOpen(false)}
+      />
+
       <ShareBookModal book={shareOpen ? activeBook : null} onClose={() => setShareOpen(false)} />
     </div>
   )
@@ -1342,7 +1573,7 @@ function ComicNavButtons({
           e.stopPropagation()
           onLeft()
         }}
-        className="absolute inset-y-12 left-0 z-20 flex w-12 items-center justify-start pl-2 opacity-0 transition hover:opacity-100 focus:opacity-100"
+        className="absolute inset-y-12 left-0 z-20 hidden w-12 items-center justify-start pl-2 opacity-0 transition hover:opacity-100 focus:opacity-100 md:flex"
       >
         <span className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white backdrop-blur">
           <ChevronLeft size={18} />
@@ -1355,7 +1586,7 @@ function ComicNavButtons({
           e.stopPropagation()
           onRight()
         }}
-        className="absolute inset-y-12 right-0 z-20 flex w-12 items-center justify-end pr-2 opacity-0 transition hover:opacity-100 focus:opacity-100"
+        className="absolute inset-y-12 right-0 z-20 hidden w-12 items-center justify-end pr-2 opacity-0 transition hover:opacity-100 focus:opacity-100 md:flex"
       >
         <span className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white backdrop-blur">
           <ChevronRight size={18} />
@@ -1371,6 +1602,7 @@ function ComicPageImage({
   fitMode,
   zoom,
   spreadHalf = false,
+  immersive = false,
   filterStyle,
   onDimensions,
 }: {
@@ -1379,6 +1611,7 @@ function ComicPageImage({
   fitMode: ComicFitMode
   zoom: number
   spreadHalf?: boolean
+  immersive?: boolean
   filterStyle: CSSProperties
   onDimensions: (index: number, w: number, h: number) => void
 }) {
@@ -1419,15 +1652,17 @@ function ComicPageImage({
     )
   }
 
+  const maxH = immersive ? 'max-h-dvh' : 'max-h-[calc(100dvh-104px)]'
+  const fullH = immersive ? 'h-dvh' : 'h-[calc(100dvh-104px)]'
   const sizeClass = spreadHalf
-    ? 'max-h-[calc(100dvh-116px)] max-w-[49vw] w-auto h-auto object-contain'
+    ? `${maxH} max-w-[49vw] w-auto h-auto object-contain`
     : fitMode === 'height'
-      ? 'h-[calc(100dvh-112px)] w-auto max-w-none object-contain'
+      ? `${fullH} w-auto max-w-none object-contain`
       : fitMode === 'width'
         ? 'w-full max-w-[1100px] h-auto'
         : fitMode === 'original'
           ? 'max-w-none h-auto'
-          : 'max-h-[calc(100dvh-112px)] max-w-full w-auto h-auto object-contain'
+          : `${maxH} max-w-full w-auto h-auto object-contain`
 
   return (
     <img

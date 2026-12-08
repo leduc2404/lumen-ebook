@@ -5,7 +5,7 @@ import { extractCleanPageText, type FurnitureProfile } from '@/lib/reflow'
 import type { DocumentInsight, PageSize, TocItem } from '@/lib/types'
 import { cleanTitle, isPdfFile, titleFromFileName } from '@/lib/utils'
 import { findVietnameseMatches } from '@/lib/vietnameseSearch'
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
 

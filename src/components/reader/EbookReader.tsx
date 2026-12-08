@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -15,28 +16,29 @@ import {
   ArrowLeft,
   Bookmark as BookmarkIcon,
   BookOpen,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Columns2,
-  Copy,
   CornerUpLeft,
   Download,
   Focus,
   Highlighter,
+  Keyboard,
   Languages,
   List,
   Maximize2,
   Minimize2,
   Minus,
-  Pause,
-  Play,
+  Moon,
+  MoreHorizontal,
   Plus,
   ScrollText,
   Search,
-  Settings2,
   Share2,
   Sparkles,
+  Sun,
   Trash2,
   Type,
   Volume2,
@@ -44,10 +46,22 @@ import {
 } from 'lucide-react'
 import { ShareBookModal } from '@/components/cloud/ShareBookModal'
 import { AiPanelTab } from '@/components/reader/AiPanelTab'
+import {
+  MobileReaderDock,
+  ReaderShortcutsModal,
+  UnifiedTtsBar,
+} from '@/components/reader/ReaderChrome'
 import { SelectionAiModal } from '@/components/reader/SelectionAiModal'
+import {
+  EditHighlightDialog,
+  NoteDraftDialog,
+  SelectionToolbar,
+} from '@/components/reader/SelectionToolbar'
 import { Button, IconButton, Spinner } from '@/components/ui/Button'
+import { Dropdown, type DropdownOption } from '@/components/ui/Dropdown'
 import { Modal } from '@/components/ui/Modal'
 import type { PdfAgentContext, SelectionAiMode } from '@/lib/aiPdfAgent'
+import type { TranslationDisplayMode } from '@/lib/aiTranslator'
 import { useAuth } from '@/lib/authContext'
 import { syncBookMetaToCloud } from '@/lib/cloudSync'
 import {
@@ -66,7 +80,7 @@ import type {
   FoliateRelocateDetail,
   FoliateViewElement,
 } from '@/lib/foliate/view.js'
-import { formatBadgeMeta, bookFormat } from '@/lib/formats'
+import { bookFormat, formatBadgeMeta } from '@/lib/formats'
 import { useMediaQuery } from '@/lib/hooks'
 import {
   READER_THEMES,
@@ -76,15 +90,26 @@ import {
   type ReadingFont,
 } from '@/lib/preferencesContext'
 import { splitIntoSentences, type SelectionPayload } from '@/lib/readerText'
-import type { Book, Bookmark, Highlight, HighlightColor, SearchHit, TocItem } from '@/lib/types'
+import type {
+  Book,
+  Bookmark,
+  Highlight,
+  HighlightColor,
+  SearchHit,
+  TocItem,
+  TranslatedPage,
+} from '@/lib/types'
 import { useAiProfiles } from '@/lib/useAiProfiles'
+import {
+  applyEbookTranslationToDoc,
+  useEbookTranslation,
+} from '@/lib/useEbookTranslation'
 import { useSpeech } from '@/lib/useSpeech'
 import {
   clamp,
   cn,
   copyText,
   formatNumber,
-  HIGHLIGHT_COLORS,
   isEditableTarget,
   relativeTime,
   uid,
@@ -93,9 +118,16 @@ import { findVietnameseMatches } from '@/lib/vietnameseSearch'
 
 type EbookFlowMode = 'paginated-single' | 'paginated-spread' | 'scrolled'
 type EbookTab = 'toc' | 'search' | 'marks' | 'notes' | 'ai'
+type EbookSettingsTab = 'layout' | 'light' | 'voice'
+
+function eveningWarmth(): number {
+  const hour = new Date().getHours()
+  return hour >= 20 || hour < 6 ? 0.32 : 0
+}
 
 const EBOOK_FLOW_KEY = 'lumen.ebook.flow'
 const EBOOK_ALIGN_KEY = 'lumen.ebook.align'
+const IDLE_HIDE_MS = 4500
 
 const HIGHLIGHT_FILL: Record<HighlightColor, string> = {
   amber: '#f5c542',
@@ -189,6 +221,8 @@ function buildEbookStyles(params: {
     meta.tone === 'dark' ? 'rgba(255, 255, 255, 0.05)' : 'rgba(15, 23, 42, 0.04)'
   const borderCol =
     meta.tone === 'dark' ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.14)'
+  const transBorder = meta.tone === 'dark' ? 'rgba(123, 167, 255, 0.55)' : 'rgba(59, 91, 219, 0.45)'
+  const transBg = meta.tone === 'dark' ? 'rgba(123, 167, 255, 0.08)' : 'rgba(59, 91, 219, 0.05)'
 
   return `
     @namespace epub "http://www.idpf.org/2007/ops";
@@ -241,6 +275,32 @@ function buildEbookStyles(params: {
       padding: 0.6em 1em;
       margin: 1em 0;
       border-radius: 0 8px 8px 0;
+    }
+    .lumen-trans-block {
+      margin-top: -0.25em !important;
+      margin-bottom: 0.95em !important;
+      padding: 0.35em 0.75em !important;
+      border-left: 2.5px solid ${transBorder} !important;
+      background: ${transBg} !important;
+      border-radius: 0 8px 8px 0 !important;
+      font-size: 0.94em !important;
+      opacity: 0.92;
+    }
+    .lumen-trans-heading {
+      margin-top: -0.2em !important;
+      margin-bottom: 0.8em !important;
+      color: ${linkColor} !important;
+      font-size: 0.92em !important;
+      font-weight: 600 !important;
+      opacity: 0.9;
+    }
+    .lumen-trans-inline {
+      display: block;
+      margin-top: 0.25em;
+      padding-left: 0.65em;
+      border-left: 2px solid ${transBorder};
+      font-size: 0.94em;
+      opacity: 0.88;
     }
     img, svg, video, canvas {
       max-width: 100% !important;
@@ -311,10 +371,9 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
 
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<FoliateViewElement | null>(null)
-  const overlayerClassRef = useRef<typeof import('@/lib/foliate/overlayer.js').Overlayer | null>(
-    null,
-  )
+  const loadedDocsRef = useRef<Map<number, Document>>(new Map())
   const sectionTextCacheRef = useRef<Map<number, string>>(new Map())
+  const idleTimerRef = useRef<number | null>(null)
 
   const [ready, setReady] = useState(false)
   const [flowMode, setFlowMode] = useState<EbookFlowMode>(() =>
@@ -332,16 +391,14 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
   const [panelOpen, setPanelOpen] = useState(false)
   const [panelTab, setPanelTab] = useState<EbookTab>('toc')
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsTab, setSettingsTab] = useState<EbookSettingsTab>('layout')
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [chromeVisible, setChromeVisible] = useState(!prefs.focusMode)
 
   const [selectionState, setSelectionState] = useState<EbookSelectionState | null>(null)
-  const [noteDraft, setNoteDraft] = useState<{
-    selection: EbookSelectionState
-    color: HighlightColor
-    note: string
-  } | null>(null)
+  const [noteDraftSelection, setNoteDraftSelection] = useState<EbookSelectionState | null>(null)
   const [editingHighlight, setEditingHighlight] = useState<Highlight | null>(null)
   const [selectionAi, setSelectionAi] = useState<{
     payload: SelectionPayload
@@ -363,8 +420,80 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
   const [ttsSentences, setTtsSentences] = useState<string[]>([])
   const speech = useSpeech()
 
+  const translation = useEbookTranslation({
+    book: activeBook,
+    foliateBook,
+    currentSection,
+    config: aiConfig,
+  })
+
+  const translatedPagesRef = useRef<Map<number, TranslatedPage>>(translation.translatedPages)
+  const translationDisplayRef = useRef<TranslationDisplayMode>(translation.displayMode)
+  useEffect(() => {
+    translatedPagesRef.current = translation.translatedPages
+    translationDisplayRef.current = translation.displayMode
+  }, [translation.displayMode, translation.translatedPages])
+
+  const immersive = isCompact || prefs.focusMode
+  const immersiveRef = useRef(immersive)
+  const flowModeRef = useRef(flowMode)
+  useEffect(() => {
+    immersiveRef.current = immersive
+    flowModeRef.current = flowMode
+  }, [flowMode, immersive])
+
   const tocItems = useMemo(() => convertFoliateToc(foliateBook.toc), [foliateBook.toc])
   const themeMeta = readerThemeMeta(prefs.readerTheme)
+
+  const revealChrome = useCallback(() => {
+    setChromeVisible(true)
+    if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current)
+    idleTimerRef.current = window.setTimeout(() => {
+      if (immersiveRef.current) setChromeVisible(false)
+    }, IDLE_HIDE_MS)
+  }, [])
+
+  const chromeBusy =
+    settingsOpen ||
+    shortcutsOpen ||
+    ttsOpen ||
+    panelOpen ||
+    shareOpen ||
+    Boolean(footnotePopup) ||
+    Boolean(selectionAi) ||
+    Boolean(noteDraftSelection) ||
+    Boolean(editingHighlight) ||
+    Boolean(selectionState)
+
+  const showChrome = !immersive || chromeVisible || chromeBusy
+
+  useEffect(() => {
+    if (!immersive || !chromeVisible || chromeBusy) return
+    if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current)
+    idleTimerRef.current = window.setTimeout(() => {
+      if (immersiveRef.current) setChromeVisible(false)
+    }, IDLE_HIDE_MS)
+    return () => {
+      if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current)
+    }
+  }, [chromeBusy, chromeVisible, currentSection, immersive])
+
+  useEffect(() => {
+    if (!prefs.focusMode || isCompact) return
+    const handleMove = (event: PointerEvent) => {
+      if (event.clientY < 76 || event.clientY > window.innerHeight - 76) {
+        revealChrome()
+      }
+    }
+    window.addEventListener('pointermove', handleMove, { passive: true })
+    return () => window.removeEventListener('pointermove', handleMove)
+  }, [isCompact, prefs.focusMode, revealChrome])
+
+  const toggleFocus = useCallback(() => {
+    const next = !prefs.focusMode
+    update({ focusMode: next })
+    setChromeVisible(!next)
+  }, [prefs.focusMode, update])
 
   const getSectionText = useCallback(
     async (oneBasedSection: number): Promise<string> => {
@@ -435,7 +564,7 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
       renderer.setAttribute('max-column-count', columns)
       renderer.setAttribute('max-inline-size', `${Math.max(460, prefs.reflowWidth)}px`)
       renderer.setAttribute('gap', isCompact ? '4%' : '7%')
-      renderer.setAttribute('margin', isCompact ? '18px' : '34px')
+      renderer.setAttribute('margin', isCompact ? '20px' : '34px')
       renderer.setAttribute('animated', '')
     } else {
       renderer.setAttribute('spread', flowMode === 'paginated-single' ? 'none' : 'auto')
@@ -466,6 +595,23 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
     if (ready) applyRendererLayout()
   }, [ready, applyRendererLayout])
 
+  // Re-apply live AI translation overlays whenever translation rows or display mode changes.
+  useEffect(() => {
+    if (!ready) return
+    let touched = false
+    for (const [idx, doc] of Array.from(loadedDocsRef.current.entries())) {
+      if (!doc.defaultView || !doc.body?.isConnected) {
+        loadedDocsRef.current.delete(idx)
+        continue
+      }
+      applyEbookTranslationToDoc(doc, translation.translatedPages.get(idx + 1), translation.displayMode)
+      touched = true
+    }
+    if (touched) {
+      applyRendererLayout()
+    }
+  }, [applyRendererLayout, ready, translation.displayMode, translation.translatedPages])
+
   // Persist reading progress with debounce (local-first + cloud meta digest sync).
   const progressTimerRef = useRef<number | null>(null)
   const scheduleSaveProgress = useCallback(
@@ -487,6 +633,7 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
   useEffect(() => {
     return () => {
       if (progressTimerRef.current) window.clearTimeout(progressTimerRef.current)
+      if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current)
     }
   }, [])
 
@@ -496,6 +643,8 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
     if (!container) return
     let cancelled = false
     let mountedView: FoliateViewElement | null = null
+    const loadedDocs = loadedDocsRef.current
+    loadedDocs.clear()
 
     void (async () => {
       const [{ Overlayer }, { FootnoteHandler }] = await Promise.all([
@@ -504,7 +653,6 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
         import('@/lib/foliate/view.js'),
       ])
       if (cancelled) return
-      overlayerClassRef.current = Overlayer
 
       const view = document.createElement('foliate-view') as FoliateViewElement
       view.style.width = '100%'
@@ -584,6 +732,16 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
         const { doc, index } = (event as CustomEvent<{ doc: Document; index: number }>).detail
         if (!doc) return
 
+        loadedDocsRef.current.set(index, doc)
+        // Apply live AI translation immediately if active for this section.
+        if (translationDisplayRef.current !== 'original') {
+          applyEbookTranslationToDoc(
+            doc,
+            translatedPagesRef.current.get(index + 1),
+            translationDisplayRef.current,
+          )
+        }
+
         // Handle text selection inside the chapter iframe.
         const handleSelect = () => {
           const sel = doc.defaultView?.getSelection()
@@ -614,8 +772,73 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
           })
         }
 
+        let touchStartX = 0
+        let touchStartY = 0
+        let touchStartAt = 0
+        let lastSwipeAt = 0
+
+        doc.addEventListener(
+          'touchstart',
+          (te) => {
+            if (te.touches.length !== 1) return
+            touchStartX = te.touches[0].clientX
+            touchStartY = te.touches[0].clientY
+            touchStartAt = Date.now()
+          },
+          { passive: true },
+        )
+
+        doc.addEventListener(
+          'touchend',
+          (te) => {
+            window.setTimeout(handleSelect, 65)
+            if (te.changedTouches.length !== 1) return
+            if (flowModeRef.current === 'scrolled') return
+            const selText = doc.defaultView?.getSelection()?.toString().trim()
+            if (selText) return
+            const dx = te.changedTouches[0].clientX - touchStartX
+            const dy = te.changedTouches[0].clientY - touchStartY
+            const dt = Date.now() - touchStartAt
+            if (dt < 550 && Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+              lastSwipeAt = Date.now()
+              if (dx < 0) void view.goRight()
+              else void view.goLeft()
+            }
+          },
+          { passive: true },
+        )
+
         doc.addEventListener('mouseup', () => window.setTimeout(handleSelect, 25))
-        doc.addEventListener('touchend', () => window.setTimeout(handleSelect, 60))
+
+        // Unified tap zones inside the iframe: left/right turn page, center toggles HUD on mobile/focus.
+        doc.addEventListener('click', (ev) => {
+          if (Date.now() - lastSwipeAt < 350) return
+          const target = ev.target as Element | null
+          if (target?.closest('a, button, input, label, summary, [role="button"]')) return
+          const selText = doc.defaultView?.getSelection()?.toString().trim()
+          if (selText) return
+
+          const frameEl = doc.defaultView?.frameElement as HTMLElement | null
+          const frameLeft = frameEl?.getBoundingClientRect().left ?? 0
+          const ratio = (frameLeft + ev.clientX) / Math.max(1, window.innerWidth)
+
+          if (flowModeRef.current !== 'scrolled' && ratio < 0.2) {
+            void view.goLeft()
+          } else if (flowModeRef.current !== 'scrolled' && ratio > 0.8) {
+            void view.goRight()
+          } else if (immersiveRef.current) {
+            setChromeVisible((prev) => {
+              if (!prev) {
+                if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current)
+                idleTimerRef.current = window.setTimeout(() => {
+                  if (immersiveRef.current) setChromeVisible(false)
+                }, IDLE_HIDE_MS)
+              }
+              return !prev
+            })
+          }
+        })
+
         doc.addEventListener('keydown', (ke) => {
           if (ke.key === 'ArrowRight' || ke.key === 'PageDown' || ke.key === ' ') {
             ke.preventDefault()
@@ -647,7 +870,6 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
         showTextStart: !initialTarget,
       })
 
-      // Paint any existing CFI highlights once opened.
       for (const h of highlightListRef.current) {
         if (h.cfi) {
           void view.addAnnotation({ value: h.cfi, color: h.color }).catch(() => undefined)
@@ -657,6 +879,7 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
 
     return () => {
       cancelled = true
+      loadedDocs.clear()
       if (mountedView) {
         try {
           mountedView.close()
@@ -676,31 +899,44 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isEditableTarget(event.target)) return
-      if (event.key === 'ArrowRight' || event.key === 'PageDown') {
+      if (
+        settingsOpen ||
+        shortcutsOpen ||
+        noteDraftSelection ||
+        editingHighlight ||
+        selectionAi ||
+        shareOpen ||
+        footnotePopup
+      ) {
+        return
+      }
+      if (event.key === 'ArrowRight' || event.key === 'PageDown' || event.key === 'j') {
         event.preventDefault()
         void viewRef.current?.goRight()
-      } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+      } else if (event.key === 'ArrowLeft' || event.key === 'PageUp' || event.key === 'k') {
         event.preventDefault()
         void viewRef.current?.goLeft()
       } else if (event.key === ' ') {
         event.preventDefault()
-        void viewRef.current?.next()
+        if (event.shiftKey) void viewRef.current?.goLeft()
+        else void viewRef.current?.next()
       } else if (event.key === '/' && !event.ctrlKey && !event.metaKey) {
         event.preventDefault()
         setPanelOpen(true)
         setPanelTab('search')
       } else if (event.key.toLowerCase() === 'a' && !event.ctrlKey && !event.metaKey) {
         event.preventDefault()
-        setPanelOpen(true)
+        setPanelOpen((open) => (open && panelTab === 'ai' ? false : true))
         setPanelTab('ai')
       } else if (event.key.toLowerCase() === 'b' && !event.ctrlKey && !event.metaKey) {
         event.preventDefault()
         void handleToggleBookmark()
+      } else if (event.key.toLowerCase() === 't' && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault()
+        void handleOpenTts()
       } else if (event.key.toLowerCase() === 'z' && !event.ctrlKey && !event.metaKey) {
         event.preventDefault()
-        const nextFocus = !prefs.focusMode
-        update({ focusMode: nextFocus })
-        setChromeVisible(!nextFocus)
+        toggleFocus()
       } else if (event.key.toLowerCase() === 'f' && !event.ctrlKey && !event.metaKey) {
         event.preventDefault()
         void toggleFullscreen()
@@ -709,6 +945,10 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
         setFootnotePopup(null)
         setSettingsOpen(false)
         setPanelOpen(false)
+        if (prefs.focusMode) {
+          update({ focusMode: false })
+          setChromeVisible(true)
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -860,7 +1100,6 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
         }
       }
     } catch {
-      // Fallback Vietnamese plain-text search across sections.
       for (let i = 0; i < totalSections; i += 1) {
         if (searchAbortRef.current !== runId) return
         const text = await getSectionText(i + 1)
@@ -889,6 +1128,30 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
     }
   }
 
+  const startTtsForSection = useCallback(
+    async (oneBasedSection: number) => {
+      const text = await getSectionText(oneBasedSection)
+      const sentences = splitIntoSentences(text)
+      if (sentences.length === 0) {
+        toast.info('Chương này không có đoạn văn bản để đọc to.')
+        return
+      }
+      setTtsSentences(sentences)
+      speech.start(sentences, {
+        rate: prefs.ttsRate,
+        voiceUri: prefs.ttsVoice,
+        onFinish: () => {
+          if (prefs.autoTurn && oneBasedSection < totalSections && viewRef.current) {
+            void viewRef.current.goTo(oneBasedSection).then(() => {
+              void startTtsForSection(oneBasedSection + 1)
+            })
+          }
+        },
+      })
+    },
+    [getSectionText, prefs.autoTurn, prefs.ttsRate, prefs.ttsVoice, speech, totalSections],
+  )
+
   const handleOpenTts = async () => {
     if (ttsOpen) {
       speech.stop()
@@ -896,22 +1159,16 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
       return
     }
     setTtsOpen(true)
-    const text = await getSectionText(currentSection)
-    const sentences = splitIntoSentences(text)
-    if (sentences.length === 0) {
-      toast.info('Chương này không có đoạn văn bản để đọc to.')
-      return
+    await startTtsForSection(currentSection)
+  }
+
+  const togglePanelTab = (tab: EbookTab) => {
+    if (panelOpen && panelTab === tab) {
+      setPanelOpen(false)
+    } else {
+      setPanelTab(tab)
+      setPanelOpen(true)
     }
-    setTtsSentences(sentences)
-    speech.start(sentences, {
-      rate: prefs.ttsRate,
-      voiceUri: prefs.ttsVoice,
-      onFinish: () => {
-        if (prefs.autoTurn && viewRef.current) {
-          void viewRef.current.next()
-        }
-      },
-    })
   }
 
   const agentContext: PdfAgentContext = useMemo(
@@ -952,22 +1209,22 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
         })
         if (user) void syncBookMetaToCloud(book.id, user.uid).catch(() => undefined)
       },
-      startTranslation: () => {
-        toast.info('Với sách EPUB/Kindle, hãy bôi đen đoạn văn rồi chọn “Dịch” để dịch trực tiếp.')
+      startTranslation: (opts) => {
+        void translation.startTranslation(opts)
       },
-      transformPageBlocks: async () => ({ updatedBlocks: 0 }),
-      restoreOriginal: async () => undefined,
+      transformPageBlocks: (page, instruction, targetLang) =>
+        translation.transformPageBlocks(page, instruction, targetLang),
+      restoreOriginal: (lang) => translation.clearTranslations(lang),
       getTranslationStatus: () => ({
-        translatedCount: 0,
+        translatedCount: translation.translatedCount,
         totalPages: totalSections,
-        lang: aiConfig.targetLang || 'Tiếng Việt',
-        display: 'original',
-        running: false,
+        lang: translation.activeLang,
+        display: translation.displayMode,
+        running: Boolean(translation.job?.running),
       }),
     }),
     [
       activeBook,
-      aiConfig.targetLang,
       book.id,
       currentCfi,
       currentSection,
@@ -975,204 +1232,285 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
       isOwnedLibraryBook,
       tocItems,
       totalSections,
+      translation,
       user,
     ],
   )
 
-  const openSelectionAi = (mode: SelectionAiMode) => {
-    if (!selectionState) return
-    const payload: SelectionPayload = {
-      page: selectionState.sectionIndex + 1,
-      text: selectionState.text,
+  const toSelectionPayload = (sel: EbookSelectionState): SelectionPayload => {
+    const below = sel.anchorRect.top < 104
+    return {
+      page: sel.sectionIndex + 1,
+      text: sel.text,
       rects: [],
-      top: selectionState.anchorRect.top,
-      left: selectionState.anchorRect.left,
-      below: false,
+      top: clamp(below ? sel.anchorRect.bottom + 10 : sel.anchorRect.top - 10, 62, window.innerHeight - 80),
+      left: clamp(sel.anchorRect.left, 152, window.innerWidth - 152),
+      below,
     }
-    setSelectionAi({ payload, mode })
-    setSelectionState(null)
   }
+
+  const selectionPayload = useMemo(
+    () => (selectionState ? toSelectionPayload(selectionState) : null),
+    [selectionState],
+  )
+
+  const noteDraftPayload = useMemo(
+    () => (noteDraftSelection ? toSelectionPayload(noteDraftSelection) : null),
+    [noteDraftSelection],
+  )
+
+  const effectiveWarmth = prefs.autoWarm
+    ? Math.max(prefs.warmth, eveningWarmth())
+    : prefs.warmth
+
+  const shellStyle = {
+    '--page-brightness': String(prefs.brightness),
+    '--warmth': String(effectiveWarmth),
+    background: themeMeta.page,
+    color: themeMeta.ink,
+  } as CSSProperties
 
   const pageFilterStyle: CSSProperties = {
-    filter: `brightness(${prefs.brightness})${
-      prefs.warmth > 0 ? ` sepia(${(prefs.warmth * 0.25).toFixed(2)})` : ''
-    }`,
+    filter: `brightness(${prefs.brightness})`,
   }
 
-  const showBars = !prefs.focusMode || chromeVisible
+  const progressPct = Math.round(fraction * 100)
+  const readAloudActive = ttsOpen || speech.state.speaking || speech.state.paused
+  const showTranslationBanner =
+    Boolean(translation.job) || translation.translatedCount > 0
+
+  const moreOptions: DropdownOption[] = [
+    ...(!isFixedLayout
+      ? [
+          {
+            label: '1 cột — Trang đơn gọn mắt',
+            icon: <BookOpen size={14} />,
+            checked: flowMode === 'paginated-single',
+            onSelect: () => updateFlowMode('paginated-single'),
+          },
+          {
+            label: '2 cột — Đọc như sách giấy mở đôi',
+            icon: <Columns2 size={14} />,
+            checked: flowMode === 'paginated-spread',
+            onSelect: () => updateFlowMode('paginated-spread'),
+          },
+          {
+            label: 'Cuộn dọc — Trượt liền mạch',
+            icon: <ScrollText size={14} />,
+            checked: flowMode === 'scrolled',
+            onSelect: () => updateFlowMode('scrolled'),
+          },
+        ]
+      : []),
+    {
+      label: readAloudActive ? 'Dừng đọc to (T)' : 'Đọc to (T)',
+      icon: <Volume2 size={14} />,
+      checked: readAloudActive,
+      onSelect: () => void handleOpenTts(),
+      separatorBefore: !isFixedLayout,
+    },
+    {
+      label: prefs.focusMode ? 'Thoát đọc tối giản (Z)' : 'Chế độ đọc tối giản (Z)',
+      icon: <Focus size={14} />,
+      checked: prefs.focusMode,
+      onSelect: toggleFocus,
+    },
+    {
+      label: fullscreen ? 'Thoát toàn màn hình' : 'Toàn màn hình (F)',
+      icon: fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />,
+      onSelect: () => void toggleFullscreen(),
+    },
+    {
+      label: 'Phím tắt trình đọc',
+      icon: <Keyboard size={14} />,
+      onSelect: () => setShortcutsOpen(true),
+    },
+    ...(isOwnedLibraryBook
+      ? [
+          {
+            label: 'Chia sẻ link rút gọn',
+            icon: <Share2 size={14} />,
+            onSelect: () => setShareOpen(true),
+            separatorBefore: true,
+          },
+        ]
+      : []),
+    {
+      label: `Tải tệp ${fmtMeta.label} xuống`,
+      icon: <Download size={14} />,
+      onSelect: () => void downloadBook(activeBook),
+      separatorBefore: !isOwnedLibraryBook,
+    },
+  ]
+
+  const panelCounts: Record<EbookTab, number | null> = {
+    toc: tocItems.length || totalSections,
+    search: searchHits.length || null,
+    marks: bookmarkList.length || null,
+    notes: highlightList.length || null,
+    ai: translation.translatedCount > 0 ? translation.translatedCount : null,
+  }
 
   return (
     <div
       className="reader-shell relative flex h-dvh flex-col overflow-hidden select-none"
       data-reader-theme={prefs.readerTheme}
       data-tone={themeMeta.tone}
-      style={{ background: themeMeta.page, color: themeMeta.ink }}
+      data-focus={prefs.focusMode ? 'true' : 'false'}
+      data-chrome={immersive ? 'overlay' : 'inline'}
+      style={shellStyle}
     >
-      {/* Top Bar */}
+      {/* Unified Top Bar: ultra-clean on mobile (Back + Title + Bookmark + More), spacious on desktop */}
       <header
         className={cn(
-          'reader-surface z-30 flex h-[54px] shrink-0 items-center justify-between gap-2 border-b px-2.5 transition-all duration-200 sm:px-3.5',
-          !showBars && 'pointer-events-none -translate-y-full opacity-0',
+          'reader-surface z-30 flex h-[calc(54px+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b px-1.5 pt-[env(safe-area-inset-top)] transition-all duration-300 sm:gap-1.5 sm:px-3',
+          immersive && 'absolute inset-x-0 top-0 border-b-0 shadow-[0_20px_50px_-36px_rgba(0,0,0,0.65)]',
+          immersive && !showChrome && 'pointer-events-none -translate-y-[110%] opacity-0',
         )}
       >
-        <div className="flex min-w-0 items-center gap-1.5">
-          <Link
-            to="/"
-            className="reader-btn h-8 w-8 shrink-0"
-            title="Quay lại thư viện"
-            aria-label="Quay lại thư viện"
-          >
-            <ArrowLeft size={16} />
-          </Link>
-          <IconButton
-            className="reader-btn h-8 w-8 shrink-0"
-            label="Mục lục & bảng điều khiển"
-            onClick={() => {
-              setPanelOpen((v) => !v)
-              if (!panelOpen) setPanelTab('toc')
-            }}
-          >
-            <List size={16} />
-          </IconButton>
-          {canGoBack && (
-            <IconButton
-              className="reader-btn h-8 w-8 shrink-0"
-              label="Quay lại vị trí trước"
-              onClick={() => viewRef.current?.history.back()}
+        <Link
+          to="/"
+          className="reader-btn h-10 w-10 shrink-0"
+          title="Quay lại thư viện"
+          aria-label="Quay lại thư viện"
+        >
+          <ArrowLeft size={19} />
+        </Link>
+
+        <IconButton
+          className="reader-btn hidden h-9 w-9 shrink-0 md:inline-flex"
+          label="Mục lục & bảng điều khiển"
+          active={panelOpen && panelTab === 'toc'}
+          data-active={panelOpen && panelTab === 'toc'}
+          onClick={() => togglePanelTab('toc')}
+        >
+          <List size={17} />
+        </IconButton>
+
+        <div className="min-w-0 flex-1 pr-1">
+          <div className="flex items-center gap-1.5">
+            <span
+              className={cn(
+                'hidden shrink-0 rounded-full border px-1.5 py-0.5 text-[8.5px] font-bold tracking-wider sm:inline-flex',
+                fmtMeta.badgeClass,
+              )}
             >
-              <CornerUpLeft size={15} />
-            </IconButton>
-          )}
-          <div className="ml-1 min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span
-                className={cn(
-                  'hidden shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-bold tracking-wider sm:inline-flex',
-                  fmtMeta.badgeClass,
-                )}
-              >
-                {fmtMeta.label}
-              </span>
-              <h1 className="truncate text-[13px] font-semibold tracking-[-0.01em]">
-                {activeBook.title}
-              </h1>
-            </div>
-            <p className="truncate text-[10.5px] reader-muted">
-              {chapterLabel || activeBook.author}
-            </p>
+              {fmtMeta.label}
+            </span>
+            <h1 className="truncate font-display text-[13.5px] font-semibold leading-tight tracking-[-0.01em]">
+              {activeBook.title}
+            </h1>
           </div>
+          <p className="mt-0.5 flex items-center gap-1.5 truncate text-[10.5px] reader-muted">
+            <span className="truncate">{chapterLabel || activeBook.author}</span>
+            <span className="shrink-0 opacity-45">·</span>
+            <span className="shrink-0 tabular-nums">{progressPct}%</span>
+          </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
-          {!isFixedLayout && (
-            <div className="hidden items-center rounded-full border border-[var(--reader-line)] bg-[var(--reader-hover)]/60 p-0.5 md:flex">
-              {(
-                [
-                  { id: 'paginated-single', label: '1 cột', icon: BookOpen },
-                  { id: 'paginated-spread', label: '2 cột', icon: Columns2 },
-                  { id: 'scrolled', label: 'Cuộn', icon: ScrollText },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => updateFlowMode(opt.id)}
-                  className={cn(
-                    'inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition',
-                    flowMode === opt.id
-                      ? 'bg-accent text-white shadow-xs'
-                      : 'reader-muted hover:text-current',
-                  )}
-                >
-                  <opt.icon size={12} />
-                  <span>{opt.label}</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          <IconButton
-            className="reader-btn h-8 w-8"
-            label="Tìm kiếm trong sách (/)"
-            onClick={() => {
-              setPanelOpen(true)
-              setPanelTab('search')
-            }}
-          >
-            <Search size={15} />
-          </IconButton>
-          <IconButton
-            className={cn('reader-btn h-8 w-8', currentBookmark && 'text-accent')}
-            label={currentBookmark ? 'Bỏ dấu trang (B)' : 'Đánh dấu trang (B)'}
-            onClick={() => void handleToggleBookmark()}
-          >
-            <BookmarkIcon size={15} fill={currentBookmark ? 'currentColor' : 'none'} />
-          </IconButton>
-          <IconButton
-            className={cn('reader-btn h-8 w-8', ttsOpen && 'text-accent')}
-            label="Đọc to (T)"
-            onClick={() => void handleOpenTts()}
-          >
-            <Volume2 size={15} />
-          </IconButton>
+        {canGoBack && (
           <button
             type="button"
-            onClick={() => {
-              setPanelOpen(true)
-              setPanelTab('ai')
-            }}
-            className={cn(
-              'inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold transition',
-              panelOpen && panelTab === 'ai'
-                ? 'border-accent bg-accent text-white'
-                : 'border-[var(--reader-line)] bg-[var(--reader-hover)]/70 hover:bg-[var(--reader-hover)]',
-            )}
+            onClick={() => viewRef.current?.history.back()}
+            title="Quay lại vị trí trước"
+            aria-label="Quay lại vị trí trước"
+            className="reader-btn inline-flex h-8 shrink-0 items-center gap-1 border border-[var(--reader-line)] px-2 text-[10px] font-medium"
           >
-            <Sparkles size={13} />
-            <span className="hidden sm:inline">AI</span>
+            <CornerUpLeft size={13} />
+            <span className="hidden sm:inline">Quay lại</span>
           </button>
-          <IconButton
-            className="reader-btn h-8 w-8"
-            label="Cài đặt chữ & nền"
-            onClick={() => setSettingsOpen((v) => !v)}
-          >
-            <Settings2 size={15} />
-          </IconButton>
-          {isOwnedLibraryBook && (
-            <IconButton
-              className="reader-btn hidden h-8 w-8 sm:inline-flex"
-              label="Chia sẻ sách"
-              onClick={() => setShareOpen(true)}
-            >
-              <Share2 size={15} />
-            </IconButton>
+        )}
+
+        {/* Desktop-only layout switcher */}
+        {!isFixedLayout && (
+          <div className="hidden items-center rounded-full border border-[var(--reader-line)] bg-[var(--reader-hover)]/60 p-0.5 lg:flex">
+            {(
+              [
+                { id: 'paginated-single', label: '1 cột', icon: BookOpen },
+                { id: 'paginated-spread', label: '2 cột', icon: Columns2 },
+                { id: 'scrolled', label: 'Cuộn', icon: ScrollText },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => updateFlowMode(opt.id)}
+                className={cn(
+                  'inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition',
+                  flowMode === opt.id
+                    ? 'bg-accent text-white shadow-xs'
+                    : 'reader-muted hover:text-current',
+                )}
+              >
+                <opt.icon size={12} />
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Desktop primary controls (on mobile these live cleanly in MobileReaderDock!) */}
+        <button
+          type="button"
+          onClick={() => togglePanelTab('ai')}
+          aria-label="Trợ lý AI & Dịch (A)"
+          data-active={panelOpen && panelTab === 'ai'}
+          className={cn(
+            'reader-btn hidden h-9 shrink-0 items-center gap-1.5 px-2.5 text-[11.5px] font-semibold md:inline-flex',
+            panelOpen && panelTab === 'ai'
+              ? 'border border-accent/35 bg-accent-soft text-accent-text'
+              : 'border border-[var(--reader-line)] bg-[var(--reader-hover)]/70',
           )}
-          <IconButton
-            className="reader-btn hidden h-8 w-8 sm:inline-flex"
-            label="Tải tệp gốc xuống"
-            onClick={() => void downloadBook(activeBook)}
-          >
-            <Download size={15} />
-          </IconButton>
-          <IconButton
-            className={cn('reader-btn hidden h-8 w-8 lg:inline-flex', prefs.focusMode && 'text-accent')}
-            label="Chế độ tập trung (Z)"
-            onClick={() => {
-              const next = !prefs.focusMode
-              update({ focusMode: next })
-              setChromeVisible(!next)
-            }}
-          >
-            <Focus size={15} />
-          </IconButton>
-          <IconButton
-            className="reader-btn hidden h-8 w-8 lg:inline-flex"
-            label="Toàn màn hình (F)"
-            onClick={() => void toggleFullscreen()}
-          >
-            {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-          </IconButton>
-        </div>
+        >
+          <Sparkles
+            size={14}
+            className={cn('text-accent-text', translation.job?.running && 'animate-pulse')}
+          />
+          <span>AI</span>
+          {translation.translatedCount > 0 && (
+            <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+          )}
+        </button>
+
+        <IconButton
+          className="reader-btn hidden h-9 w-9 md:inline-flex"
+          label="Tuỳ chỉnh trình đọc"
+          active={settingsOpen}
+          data-active={settingsOpen}
+          onClick={() => {
+            setSettingsTab('layout')
+            setSettingsOpen(true)
+          }}
+        >
+          <Type size={17} />
+        </IconButton>
+
+        <IconButton
+          className="reader-btn hidden h-9 w-9 md:inline-flex"
+          label="Tìm kiếm trong sách (/)"
+          active={panelOpen && panelTab === 'search'}
+          data-active={panelOpen && panelTab === 'search'}
+          onClick={() => togglePanelTab('search')}
+        >
+          <Search size={17} />
+        </IconButton>
+
+        {/* Always-accessible Bookmark & More Menu on both Mobile & Desktop */}
+        <IconButton
+          className={cn('reader-btn h-9 w-9 shrink-0', currentBookmark && 'text-accent')}
+          label={currentBookmark ? 'Bỏ dấu trang (B)' : 'Đánh dấu trang (B)'}
+          onClick={() => void handleToggleBookmark()}
+        >
+          <BookmarkIcon size={17} fill={currentBookmark ? 'currentColor' : 'none'} />
+        </IconButton>
+
+        <Dropdown
+          label="Tuỳ chọn khác"
+          options={moreOptions}
+          trigger={<MoreHorizontal size={18} />}
+          triggerClassName="reader-btn h-9 w-9 shrink-0 justify-center rounded-full"
+          menuClassName="w-64"
+        />
       </header>
 
       {/* Main Content + Side Panel */}
@@ -1181,9 +1519,6 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
         <div
           className="relative flex min-w-0 flex-1 items-stretch justify-center overflow-hidden"
           style={pageFilterStyle}
-          onClick={() => {
-            if (prefs.focusMode) setChromeVisible((v) => !v)
-          }}
         >
           {!ready && (
             <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3">
@@ -1192,9 +1527,71 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
             </div>
           )}
 
+          {/* Compact live AI Translation / Bilingual Strip */}
+          {showTranslationBanner && (
+            <div
+              className={cn(
+                'reader-surface absolute left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] shadow-md transition-all duration-300',
+                immersive && showChrome
+                  ? 'top-[calc(62px+env(safe-area-inset-top))]'
+                  : 'top-[calc(10px+env(safe-area-inset-top))]',
+              )}
+            >
+              <Languages size={13} className="shrink-0 text-accent" />
+              {translation.job ? (
+                <>
+                  <span className="font-medium tabular-nums">
+                    {translation.job.running
+                      ? `Đang dịch ${translation.job.done}/${translation.job.total}`
+                      : 'Tạm dừng dịch'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={translation.togglePause}
+                    className="rounded-full bg-[var(--reader-hover)] px-2 py-0.5 font-medium"
+                  >
+                    {translation.job.paused ? 'Tiếp' : 'Tạm dừng'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={translation.cancelTranslation}
+                    className="rounded-full px-1.5 py-0.5 text-red-500"
+                    aria-label="Huỷ dịch"
+                  >
+                    <X size={12} />
+                  </button>
+                </>
+              ) : (
+                <div className="flex items-center gap-0.5">
+                  {(
+                    [
+                      { id: 'original', label: 'Gốc' },
+                      { id: 'translated', label: 'Bản dịch' },
+                      { id: 'bilingual', label: 'Song ngữ' },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => translation.setDisplayMode(m.id)}
+                      className={cn(
+                        'rounded-full px-2 py-0.5 font-medium transition',
+                        translation.displayMode === m.id
+                          ? 'bg-accent text-white'
+                          : 'reader-muted hover:text-current',
+                      )}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <div ref={hostRef} className="h-full w-full" />
 
-          {/* Left / Right turn buttons on paginated mode */}
+          {/* Desktop subtle Left / Right turn buttons on paginated mode */}
           {flowMode !== 'scrolled' && (
             <>
               <button
@@ -1204,7 +1601,7 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
                   e.stopPropagation()
                   void viewRef.current?.goLeft()
                 }}
-                className="group absolute inset-y-12 left-0 z-20 flex w-10 items-center justify-start pl-1.5 opacity-0 transition hover:opacity-100 focus:opacity-100 sm:w-14"
+                className="group absolute inset-y-12 left-0 z-20 hidden w-14 items-center justify-start pl-2 opacity-0 transition hover:opacity-100 focus:opacity-100 md:flex"
               >
                 <span className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--reader-line)] bg-[var(--reader-panel-solid)]/90 shadow-md backdrop-blur">
                   <ChevronLeft size={18} />
@@ -1217,7 +1614,7 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
                   e.stopPropagation()
                   void viewRef.current?.goRight()
                 }}
-                className="group absolute inset-y-12 right-0 z-20 flex w-10 items-center justify-end pr-1.5 opacity-0 transition hover:opacity-100 focus:opacity-100 sm:w-14"
+                className="group absolute inset-y-12 right-0 z-20 hidden w-14 items-center justify-end pr-2 opacity-0 transition hover:opacity-100 focus:opacity-100 md:flex"
               >
                 <span className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--reader-line)] bg-[var(--reader-panel-solid)]/90 shadow-md backdrop-blur">
                   <ChevronRight size={18} />
@@ -1225,346 +1622,457 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
               </button>
             </>
           )}
-        </div>
 
-        {/* Right Side Panel (TOC, Search, Bookmarks, Notes, AI) */}
-        {panelOpen && (
-          <aside className="reader-surface z-30 flex h-full w-full max-w-[390px] shrink-0 flex-col border-l shadow-2xl max-sm:absolute max-sm:inset-y-0 max-sm:right-0">
-            <div className="flex items-center justify-between gap-1 border-b border-[var(--reader-line)] px-2.5 py-2">
-              <div className="flex items-center gap-0.5 overflow-x-auto">
-                {(
-                  [
-                    { id: 'toc', label: 'Mục lục', icon: List },
-                    { id: 'search', label: 'Tìm', icon: Search },
-                    { id: 'marks', label: 'Dấu', icon: BookmarkIcon },
-                    { id: 'notes', label: 'Ghi chú', icon: Highlighter },
-                    { id: 'ai', label: 'AI', icon: Sparkles },
-                  ] as const
-                ).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setPanelTab(t.id)}
-                    className={cn(
-                      'inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition',
-                      panelTab === t.id
-                        ? 'bg-accent text-white'
-                        : 'reader-muted hover:bg-[var(--reader-hover)] hover:text-current',
-                    )}
-                  >
-                    <t.icon size={13} />
-                    <span>{t.label}</span>
-                  </button>
-                ))}
-              </div>
-              <IconButton
-                className="reader-btn h-8 w-8 shrink-0"
-                label="Đóng bảng"
-                onClick={() => setPanelOpen(false)}
+          {/* Eye-care warmth overlay (identical to PDF Reader) */}
+          <div className="reader-warmth" aria-hidden="true" />
+
+          {/* Minimal top progress hairline when HUD is hidden / focus mode */}
+          {immersive && !showChrome && (
+            <>
+              <div
+                className="reader-focus-progress"
+                style={{ transform: `scaleX(${fraction})` }}
+                aria-hidden="true"
+              />
+              <button
+                type="button"
+                onClick={revealChrome}
+                className="reader-focus-pill"
+                aria-label="Hiện thanh điều khiển"
               >
-                <X size={15} />
-              </IconButton>
-            </div>
+                <span className="tabular-nums">{progressPct}%</span>
+                <span className="reader-focus-pill-track" aria-hidden="true">
+                  <span style={{ width: `${progressPct}%` }} />
+                </span>
+              </button>
+            </>
+          )}
 
-            <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              {panelTab === 'toc' && (
-                <div className="space-y-1">
-                  {tocItems.length > 0 ? (
-                    <EbookTocTree
-                      items={tocItems}
-                      activeLabel={chapterLabel}
-                      onSelect={(href) => {
-                        if (href) void viewRef.current?.goTo(href)
-                        if (isCompact) setPanelOpen(false)
-                      }}
-                    />
-                  ) : (
-                    <div className="space-y-1">
-                      <p className="mb-2 text-[11px] reader-muted">
-                        Sách không có mục lục nhúng — duyệt nhanh theo {totalSections} phần:
-                      </p>
-                      {Array.from({ length: totalSections }, (_, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => {
-                            void viewRef.current?.goTo(idx)
-                            if (isCompact) setPanelOpen(false)
-                          }}
-                          className={cn(
-                            'flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[12px] transition',
-                            currentSection === idx + 1
-                              ? 'bg-accent/15 font-semibold text-accent'
-                              : 'hover:bg-[var(--reader-hover)]',
-                          )}
-                        >
-                          <span>Phần {idx + 1}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {panelTab === 'search' && (
-                <div className="space-y-3">
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault()
-                      void handleSearch()
-                    }}
-                    className="flex gap-1.5"
-                  >
-                    <input
-                      type="search"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Tìm từ khoá trong toàn sách…"
-                      autoFocus
-                      className="reader-input h-9 flex-1 rounded-full px-3.5 text-[12px] outline-none"
-                    />
-                    <Button type="submit" size="sm" loading={searching}>
-                      Tìm
-                    </Button>
-                  </form>
-                  {searching && (
-                    <div className="space-y-1">
-                      <div className="h-1 overflow-hidden rounded-full bg-[var(--reader-hover)]">
-                        <div
-                          className="h-full bg-accent transition-[width]"
-                          style={{ width: `${Math.max(5, searchProgress)}%` }}
-                        />
-                      </div>
-                      <p className="text-[10.5px] reader-muted">Đang quét… {searchProgress}%</p>
-                    </div>
-                  )}
-                  <p className="text-[11px] reader-muted">
-                    {searchHits.length > 0
-                      ? `Tìm thấy ${formatNumber(searchHits.length)} kết quả`
-                      : searchQuery && !searching
-                        ? 'Không có kết quả phù hợp.'
-                        : 'Hỗ trợ tìm kiếm xuyên suốt mọi chương.'}
-                  </p>
-                  <div className="space-y-1.5">
-                    {searchHits.map((hit, i) => (
-                      <button
-                        key={`${hit.cfi ?? hit.page}-${i}`}
-                        type="button"
-                        onClick={() => {
-                          if (hit.cfi) void viewRef.current?.goTo(hit.cfi)
-                          else void viewRef.current?.goTo(clamp(hit.page - 1, 0, totalSections - 1))
-                          if (isCompact) setPanelOpen(false)
-                        }}
-                        className="w-full rounded-xl border border-[var(--reader-line)] bg-[var(--reader-hover)]/40 p-2.5 text-left transition hover:bg-[var(--reader-hover)]"
-                      >
-                        {hit.chapterLabel && (
-                          <p className="text-[10px] font-semibold text-accent">{hit.chapterLabel}</p>
-                        )}
-                        <p className="mt-0.5 line-clamp-3 text-[11.5px] leading-relaxed">
-                          {hit.snippet}
-                        </p>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {panelTab === 'marks' && (
-                <div className="space-y-2.5">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon={<BookmarkIcon size={13} />}
-                    onClick={() => void handleToggleBookmark()}
-                    className="w-full justify-center"
-                  >
-                    {currentBookmark ? 'Bỏ dấu trang vị trí này' : 'Đánh dấu vị trí hiện tại'}
-                  </Button>
-                  {bookmarkList.length === 0 ? (
-                    <p className="py-6 text-center text-[11.5px] reader-muted">
-                      Chưa có dấu trang nào. Nhấn phím B để đánh dấu nhanh.
-                    </p>
-                  ) : (
-                    bookmarkList.map((bm) => (
-                      <div
-                        key={bm.id}
-                        className="flex items-center gap-2 rounded-xl border border-[var(--reader-line)] p-2.5"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (bm.cfi) void viewRef.current?.goTo(bm.cfi)
-                            else void viewRef.current?.goTo(clamp(bm.page - 1, 0, totalSections - 1))
-                            if (isCompact) setPanelOpen(false)
-                          }}
-                          className="min-w-0 flex-1 text-left"
-                        >
-                          <p className="truncate text-[12px] font-medium">{bm.label}</p>
-                          <p className="text-[10px] reader-muted">
-                            Phần {bm.page} · {relativeTime(bm.createdAt)}
-                          </p>
-                        </button>
-                        <IconButton
-                          className="reader-btn h-7 w-7 text-red-500"
-                          label="Xoá dấu trang"
-                          onClick={async () => {
-                            await db.bookmarks.delete(bm.id)
-                            if (user) void syncBookMetaToCloud(book.id, user.uid).catch(() => undefined)
-                          }}
-                        >
-                          <Trash2 size={13} />
-                        </IconButton>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
-
-              {panelTab === 'notes' && (
-                <div className="space-y-2.5">
-                  {highlightList.length === 0 ? (
-                    <p className="py-6 text-center text-[11.5px] reader-muted">
-                      Bôi đen bất kỳ đoạn văn nào trong sách để tô sáng, ghi chú hoặc hỏi AI.
-                    </p>
-                  ) : (
-                    highlightList.map((h) => (
-                      <div
-                        key={h.id}
-                        className="rounded-xl border border-[var(--reader-line)] p-2.5"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (h.cfi) void viewRef.current?.goTo(h.cfi)
-                            else void viewRef.current?.goTo(clamp(h.page - 1, 0, totalSections - 1))
-                          }}
-                          className="w-full text-left"
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className="h-2.5 w-2.5 rounded-full"
-                              style={{ background: HIGHLIGHT_FILL[h.color] }}
-                            />
-                            <span className="text-[10px] reader-muted">
-                              Phần {h.page} · {relativeTime(h.createdAt)}
-                            </span>
-                          </div>
-                          <p className="mt-1 line-clamp-3 text-[11.5px] italic leading-relaxed">
-                            “{h.text}”
-                          </p>
-                          {h.note && (
-                            <p className="mt-1.5 rounded-lg bg-[var(--reader-hover)]/70 px-2 py-1 text-[11px]">
-                              {h.note}
-                            </p>
-                          )}
-                        </button>
-                        <div className="mt-2 flex justify-end gap-1">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => setEditingHighlight(h)}
-                            className="h-7 px-2 text-[10.5px]"
-                          >
-                            Sửa
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => void handleDeleteHighlight(h)}
-                            className="h-7 px-2 text-[10.5px] text-red-500"
-                          >
-                            Xoá
-                          </Button>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
-
-              {panelTab === 'ai' && (
-                <AiPanelTab
-                  bookId={book.id}
-                  numPages={totalSections}
-                  currentPage={currentSection}
-                  agentContext={agentContext}
-                  attachedSelection={attachedAiSelection}
-                  onClearAttachedSelection={() => setAttachedAiSelection(null)}
-                  onConversationChanged={() => {
-                    if (user) void syncBookMetaToCloud(book.id, user.uid).catch(() => undefined)
-                  }}
-                  onJumpPage={(p) => {
-                    void viewRef.current?.goTo(clamp(p - 1, 0, totalSections - 1))
-                  }}
-                  onSwitchToReflow={() => undefined}
-                  translationLang={aiConfig.targetLang || 'Tiếng Việt'}
-                  onTranslationLangChange={() => undefined}
-                  translatedCount={0}
-                  translationDisplay="original"
-                  translationJob={null}
-                  onTranslatePage={() => undefined}
-                  onTranslateBook={() => undefined}
-                  onTogglePauseTranslation={() => undefined}
-                  onCancelTranslation={() => undefined}
-                  onClearTranslations={() => undefined}
-                  hidePdfTranslation
-                />
-              )}
-            </div>
-          </aside>
-        )}
-      </div>
-
-      {/* TTS Mini Bar */}
-      {ttsOpen && (
-        <div className="reader-surface z-30 flex items-center justify-between gap-2 border-t border-[var(--reader-line)] px-4 py-2 text-[11.5px]">
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={
-                speech.state.speaking && !speech.state.paused ? (
-                  <Pause size={13} />
-                ) : (
-                  <Play size={13} />
-                )
+          {/* Unified Floating TTS Player */}
+          <UnifiedTtsBar
+            open={ttsOpen}
+            mobileDockVisible={isCompact && showChrome}
+            paused={speech.state.paused || !speech.state.speaking}
+            statusLabel={
+              speech.state.sentence
+                ? `Phần ${currentSection}/${totalSections} · Câu ${speech.state.index + 1}/${Math.max(1, ttsSentences.length)}`
+                : `Đang chuẩn bị phần ${currentSection}…`
+            }
+            sentence={speech.state.sentence}
+            rate={prefs.ttsRate}
+            onTogglePause={() => {
+              if (speech.state.speaking) {
+                speech.togglePause()
+              } else if (ttsSentences.length > 0) {
+                speech.start(ttsSentences, {
+                  rate: prefs.ttsRate,
+                  voiceUri: prefs.ttsVoice,
+                })
+              } else {
+                void startTtsForSection(currentSection)
               }
-              onClick={() => {
-                if (speech.state.speaking) {
-                  speech.togglePause()
-                } else if (ttsSentences.length > 0) {
-                  speech.start(ttsSentences, {
-                    rate: prefs.ttsRate,
-                    voiceUri: prefs.ttsVoice,
-                  })
-                }
-              }}
-            >
-              {speech.state.speaking && !speech.state.paused ? 'Tạm dừng' : 'Đọc tiếp'}
-            </Button>
-            <span className="reader-muted">
-              Câu {Math.min(speech.state.index + 1, Math.max(1, ttsSentences.length))} /{' '}
-              {Math.max(1, ttsSentences.length)} · {prefs.ttsRate.toFixed(1)}×
-            </span>
-          </div>
-          <IconButton
-            className="reader-btn h-7 w-7"
-            label="Đóng đọc to"
-            onClick={() => {
+            }}
+            onPrev={() => speech.previous()}
+            onNext={() => speech.next()}
+            onClose={() => {
               speech.stop()
               setTtsOpen(false)
             }}
-          >
-            <X size={14} />
-          </IconButton>
-        </div>
-      )}
+          />
 
-      {/* Bottom Progress Bar */}
+          {/* Mobile Thumb-Zone Bottom Dock (zero duplication with top header!) */}
+          <MobileReaderDock
+            visible={showChrome}
+            progressPercent={progressPct}
+            rangeMin={0}
+            rangeMax={1000}
+            rangeValue={Math.round(fraction * 1000)}
+            onRangeChange={(val) => {
+              const next = val / 1000
+              setFraction(next)
+              void viewRef.current?.goToFraction(next)
+            }}
+            progressLabel={`${progressPct}%`}
+            onTapProgress={() => togglePanelTab('toc')}
+            onPrev={() => void viewRef.current?.goLeft()}
+            onNext={() => void viewRef.current?.goRight()}
+            actions={[
+              {
+                id: 'toc',
+                label: 'Mục lục',
+                icon: <List size={17} />,
+                active: panelOpen && panelTab !== 'search' && panelTab !== 'ai',
+                onClick: () => togglePanelTab('toc'),
+              },
+              {
+                id: 'search',
+                label: 'Tìm',
+                icon: <Search size={17} />,
+                active: panelOpen && panelTab === 'search',
+                onClick: () => togglePanelTab('search'),
+              },
+              {
+                id: 'settings',
+                label: 'Giao diện',
+                icon: <Type size={17} />,
+                active: settingsOpen,
+                onClick: () => {
+                  setSettingsTab('layout')
+                  setSettingsOpen(true)
+                },
+              },
+              {
+                id: 'ai',
+                label: 'AI',
+                icon: (
+                  <Sparkles
+                    size={17}
+                    className={cn(translation.job?.running && 'animate-pulse text-accent')}
+                  />
+                ),
+                active: panelOpen && panelTab === 'ai',
+                badgeDot: translation.translatedCount > 0,
+                onClick: () => togglePanelTab('ai'),
+              },
+            ]}
+          />
+        </div>
+
+        {/* Backdrop Scrim for Mobile Navigation Drawer */}
+        {panelOpen && (
+          <div
+            className="absolute inset-0 z-40 bg-black/35 backdrop-blur-[2px] animate-fade md:hidden"
+            onClick={() => setPanelOpen(false)}
+            aria-hidden="true"
+          />
+        )}
+
+        {/* Unified Right Navigation Drawer (TOC, Search, Bookmarks, Notes, AI) */}
+        <aside
+          className={cn(
+            'reader-panel absolute inset-y-0 right-0 z-50 flex w-[90vw] flex-col border-l pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] transition-[transform,max-width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
+            panelTab === 'ai' ? 'max-w-[440px]' : 'max-w-[380px]',
+            panelOpen ? 'translate-x-0' : 'pointer-events-none translate-x-full',
+          )}
+          aria-label="Bảng điều hướng sách"
+          aria-hidden={!panelOpen}
+        >
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--reader-line)] px-4 py-3">
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.16em] reader-muted">
+                {fmtMeta.label} · {progressPct}%
+              </p>
+              <p className="mt-0.5 truncate font-display text-[14px] font-semibold">
+                {chapterLabel || `Phần ${currentSection} / ${totalSections}`}
+              </p>
+            </div>
+            <IconButton
+              className="reader-btn h-8 w-8 shrink-0"
+              label="Đóng bảng"
+              onClick={() => setPanelOpen(false)}
+            >
+              <X size={16} />
+            </IconButton>
+          </div>
+
+          <div className="no-scrollbar flex shrink-0 border-b border-[var(--reader-line)]">
+            {(
+              [
+                { id: 'toc', label: 'Mục lục', icon: List },
+                { id: 'search', label: 'Tìm', icon: Search },
+                { id: 'marks', label: 'Dấu trang', icon: BookmarkIcon },
+                { id: 'notes', label: 'Ghi chú', icon: Highlighter },
+                { id: 'ai', label: 'AI', icon: Sparkles },
+              ] as const
+            ).map((t) => {
+              const active = panelTab === t.id
+              const count = panelCounts[t.id]
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  data-active={active}
+                  onClick={() => setPanelTab(t.id)}
+                  className="reader-tab relative flex flex-1 flex-col items-center gap-1 py-2.5 transition-colors hover:text-[var(--reader-ink)]"
+                >
+                  <span className="relative">
+                    <t.icon size={14.5} strokeWidth={active ? 2.2 : 1.75} />
+                    {count !== null && count > 0 && (
+                      <span className="absolute -right-3 -top-1.5 rounded-full bg-accent px-1 py-px text-[7.5px] font-semibold leading-tight text-white">
+                        {count > 99 ? '99+' : count}
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-[9.5px] font-medium">{t.label}</span>
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
+            {panelTab === 'toc' && (
+              <div className="space-y-1">
+                {tocItems.length > 0 ? (
+                  <EbookTocTree
+                    items={tocItems}
+                    activeLabel={chapterLabel}
+                    onSelect={(href) => {
+                      if (href) void viewRef.current?.goTo(href)
+                      if (isCompact) setPanelOpen(false)
+                    }}
+                  />
+                ) : (
+                  <div className="space-y-1">
+                    <p className="mb-2 text-[11px] reader-muted">
+                      Sách không có mục lục nhúng — duyệt nhanh theo {totalSections} phần:
+                    </p>
+                    {Array.from({ length: totalSections }, (_, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => {
+                          void viewRef.current?.goTo(idx)
+                          if (isCompact) setPanelOpen(false)
+                        }}
+                        className={cn(
+                          'flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[12px] transition',
+                          currentSection === idx + 1
+                            ? 'bg-accent/15 font-semibold text-accent'
+                            : 'hover:bg-[var(--reader-hover)]',
+                        )}
+                      >
+                        <span>Phần {idx + 1}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {panelTab === 'search' && (
+              <div className="space-y-3">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void handleSearch()
+                  }}
+                  className="flex gap-1.5"
+                >
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Tìm từ khoá trong toàn sách…"
+                    className="reader-input h-9 flex-1 rounded-full px-3.5 text-[12px] outline-none"
+                  />
+                  <Button type="submit" size="sm" loading={searching}>
+                    Tìm
+                  </Button>
+                </form>
+                {searching && (
+                  <div className="space-y-1">
+                    <div className="h-1 overflow-hidden rounded-full bg-[var(--reader-hover)]">
+                      <div
+                        className="h-full bg-accent transition-[width]"
+                        style={{ width: `${Math.max(5, searchProgress)}%` }}
+                      />
+                    </div>
+                    <p className="text-[10.5px] reader-muted">Đang quét… {searchProgress}%</p>
+                  </div>
+                )}
+                <p className="text-[11px] reader-muted">
+                  {searchHits.length > 0
+                    ? `Tìm thấy ${formatNumber(searchHits.length)} kết quả`
+                    : searchQuery && !searching
+                      ? 'Không có kết quả phù hợp.'
+                      : 'Hỗ trợ tìm kiếm xuyên suốt mọi chương.'}
+                </p>
+                <div className="space-y-1.5">
+                  {searchHits.map((hit, i) => (
+                    <button
+                      key={`${hit.cfi ?? hit.page}-${i}`}
+                      type="button"
+                      onClick={() => {
+                        if (hit.cfi) void viewRef.current?.goTo(hit.cfi)
+                        else void viewRef.current?.goTo(clamp(hit.page - 1, 0, totalSections - 1))
+                        if (isCompact) setPanelOpen(false)
+                      }}
+                      className="w-full rounded-xl border border-[var(--reader-line)] bg-[var(--reader-hover)]/40 p-2.5 text-left transition hover:bg-[var(--reader-hover)]"
+                    >
+                      {hit.chapterLabel && (
+                        <p className="text-[10px] font-semibold text-accent">{hit.chapterLabel}</p>
+                      )}
+                      <p className="mt-0.5 line-clamp-3 text-[11.5px] leading-relaxed">
+                        {hit.snippet}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {panelTab === 'marks' && (
+              <div className="space-y-2.5">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={<BookmarkIcon size={13} />}
+                  onClick={() => void handleToggleBookmark()}
+                  className="w-full justify-center"
+                >
+                  {currentBookmark ? 'Bỏ dấu trang vị trí này' : 'Đánh dấu vị trí hiện tại'}
+                </Button>
+                {bookmarkList.length === 0 ? (
+                  <p className="py-6 text-center text-[11.5px] reader-muted">
+                    Chưa có dấu trang nào. Nhấn biểu tượng dấu trang để lưu nhanh.
+                  </p>
+                ) : (
+                  bookmarkList.map((bm) => (
+                    <div
+                      key={bm.id}
+                      className="flex items-center gap-2 rounded-xl border border-[var(--reader-line)] p-2.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (bm.cfi) void viewRef.current?.goTo(bm.cfi)
+                          else void viewRef.current?.goTo(clamp(bm.page - 1, 0, totalSections - 1))
+                          if (isCompact) setPanelOpen(false)
+                        }}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <p className="truncate text-[12px] font-medium">{bm.label}</p>
+                        <p className="text-[10px] reader-muted">
+                          Phần {bm.page} · {relativeTime(bm.createdAt)}
+                        </p>
+                      </button>
+                      <IconButton
+                        className="reader-btn h-7 w-7 text-red-500"
+                        label="Xoá dấu trang"
+                        onClick={async () => {
+                          await db.bookmarks.delete(bm.id)
+                          if (user) void syncBookMetaToCloud(book.id, user.uid).catch(() => undefined)
+                        }}
+                      >
+                        <Trash2 size={13} />
+                      </IconButton>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {panelTab === 'notes' && (
+              <div className="space-y-2.5">
+                {highlightList.length === 0 ? (
+                  <p className="py-6 text-center text-[11.5px] reader-muted">
+                    Bôi đen bất kỳ đoạn văn nào trong sách để tô sáng, ghi chú hoặc hỏi AI.
+                  </p>
+                ) : (
+                  highlightList.map((h) => (
+                    <div
+                      key={h.id}
+                      className="rounded-xl border border-[var(--reader-line)] p-2.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (h.cfi) void viewRef.current?.goTo(h.cfi)
+                          else void viewRef.current?.goTo(clamp(h.page - 1, 0, totalSections - 1))
+                          if (isCompact) setPanelOpen(false)
+                        }}
+                        className="w-full text-left"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="h-2.5 w-2.5 rounded-full"
+                            style={{ background: HIGHLIGHT_FILL[h.color] }}
+                          />
+                          <span className="text-[10px] reader-muted">
+                            Phần {h.page} · {relativeTime(h.createdAt)}
+                          </span>
+                        </div>
+                        <p className="mt-1 line-clamp-3 text-[11.5px] italic leading-relaxed">
+                          “{h.text}”
+                        </p>
+                        {h.note && (
+                          <p className="mt-1.5 rounded-lg bg-[var(--reader-hover)]/70 px-2 py-1 text-[11px]">
+                            {h.note}
+                          </p>
+                        )}
+                      </button>
+                      <div className="mt-2 flex justify-end gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setEditingHighlight(h)}
+                          className="h-7 px-2 text-[10.5px]"
+                        >
+                          Sửa
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => void handleDeleteHighlight(h)}
+                          className="h-7 px-2 text-[10.5px] text-red-500"
+                        >
+                          Xoá
+                        </Button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {panelTab === 'ai' && (
+              <AiPanelTab
+                bookId={book.id}
+                numPages={totalSections}
+                currentPage={currentSection}
+                agentContext={agentContext}
+                attachedSelection={attachedAiSelection}
+                onClearAttachedSelection={() => setAttachedAiSelection(null)}
+                onConversationChanged={() => {
+                  if (user) void syncBookMetaToCloud(book.id, user.uid).catch(() => undefined)
+                }}
+                onJumpPage={(p) => {
+                  void viewRef.current?.goTo(clamp(p - 1, 0, totalSections - 1))
+                  if (isCompact) setPanelOpen(false)
+                }}
+                onSwitchToReflow={() => undefined}
+                translationLang={translation.activeLang}
+                onTranslationLangChange={translation.setActiveLang}
+                translatedCount={translation.translatedCount}
+                translationDisplay={translation.displayMode}
+                translationJob={translation.job}
+                onTranslatePage={() =>
+                  void translation.startTranslation({
+                    scope: 'current',
+                    targetLang: translation.activeLang,
+                  })
+                }
+                onTranslateBook={() =>
+                  void translation.startTranslation({
+                    scope: 'all',
+                    targetLang: translation.activeLang,
+                  })
+                }
+                onTogglePauseTranslation={translation.togglePause}
+                onCancelTranslation={translation.cancelTranslation}
+                onClearTranslations={() => void translation.clearTranslations()}
+              />
+            )}
+          </div>
+        </aside>
+      </div>
+
+      {/* Desktop Bottom Progress Bar (hidden on mobile where MobileReaderDock lives) */}
       <footer
         className={cn(
-          'reader-surface z-30 flex h-[48px] shrink-0 items-center gap-3 border-t px-3 transition-all duration-200 sm:px-5',
-          !showBars && 'pointer-events-none translate-y-full opacity-0',
+          'reader-surface z-30 hidden h-[44px] shrink-0 items-center gap-3 border-t px-5 transition-all duration-200 md:flex',
+          immersive && 'absolute inset-x-0 bottom-0 border-t-0 shadow-[0_-18px_45px_-28px_rgba(0,0,0,0.45)]',
+          immersive && !showChrome && 'pointer-events-none translate-y-full opacity-0',
         )}
       >
         <button
@@ -1586,10 +2094,12 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
             void viewRef.current?.goToFraction(next)
           }}
           aria-label="Tiến độ đọc sách"
-          className="h-1.5 flex-1 cursor-pointer accent-[var(--accent)]"
+          className="range flex-1"
+          style={{ '--range-progress': `${progressPct}%` } as CSSProperties}
         />
-        <span className="w-12 shrink-0 text-right text-[11px] font-semibold tabular-nums">
-          {Math.round(fraction * 100)}%
+        <span className="shrink-0 text-right text-[11px] font-semibold tabular-nums reader-muted">
+          <span className="text-[var(--reader-ink)]">{progressPct}%</span> · Phần {currentSection}/
+          {totalSections}
         </span>
         <button
           type="button"
@@ -1601,246 +2111,346 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
         </button>
       </footer>
 
-      {/* Floating Selection Toolbar */}
-      {selectionState && (
-        <div
-          className="fixed z-50 flex -translate-x-1/2 items-center gap-1 rounded-full border border-line bg-surface px-2 py-1.5 text-ink shadow-xl"
-          style={{
-            top: clamp(selectionState.anchorRect.top - 52, 62, window.innerHeight - 96),
-            left: clamp(selectionState.anchorRect.left, 175, window.innerWidth - 175),
+      {/* Unified Mobile-Safe Floating Selection Toolbar (shared with PDF Reader) */}
+      {selectionState && selectionPayload && (
+        <SelectionToolbar
+          selection={selectionPayload}
+          onCreate={(color) => void createHighlightFromSelection(selectionState, color)}
+          onNote={() => {
+            setNoteDraftSelection(selectionState)
+            setSelectionState(null)
           }}
-        >
-          {(Object.keys(HIGHLIGHT_COLORS) as HighlightColor[]).map((colorId) => (
-            <button
-              key={colorId}
-              type="button"
-              title={`Tô sáng ${HIGHLIGHT_COLORS[colorId].label}`}
-              onClick={() => void createHighlightFromSelection(selectionState, colorId)}
-              className="h-5 w-5 rounded-full border border-black/15 transition hover:scale-110"
-              style={{ background: HIGHLIGHT_FILL[colorId] }}
-            />
-          ))}
-          <span className="mx-1 h-4 w-px bg-line" />
-          <button
-            type="button"
-            onClick={() => {
-              setNoteDraft({ selection: selectionState, color: 'amber', note: '' })
-              setSelectionState(null)
-            }}
-            className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-medium hover:bg-surface-2"
-          >
-            <Highlighter size={12} /> Ghi chú
-          </button>
-          <button
-            type="button"
-            onClick={() => openSelectionAi('translate')}
-            className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-medium hover:bg-surface-2"
-          >
-            <Languages size={12} /> Dịch
-          </button>
-          <button
-            type="button"
-            onClick={() => openSelectionAi('explain')}
-            className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-medium text-accent hover:bg-accent-soft"
-          >
-            <Sparkles size={12} /> Hỏi AI
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void copyText(selectionState.text)
-              toast.success('Đã sao chép đoạn chọn')
-              setSelectionState(null)
-            }}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full hover:bg-surface-2"
-            title="Sao chép"
-          >
-            <Copy size={12} />
-          </button>
-        </div>
+          onCopy={() => {
+            void copyText(selectionState.text)
+            toast.success('Đã sao chép đoạn chọn')
+            setSelectionState(null)
+          }}
+          onTranslate={() => {
+            setSelectionAi({ payload: selectionPayload, mode: 'translate' })
+            setSelectionState(null)
+          }}
+          onAskAi={() => {
+            setSelectionAi({ payload: selectionPayload, mode: 'ask' })
+            setSelectionState(null)
+          }}
+        />
       )}
 
-      {/* Typography & Theme Settings Popover Modal */}
+      {/* Unified 3-Tab Reader Settings Modal (Layout / Light / Voice — 100% Parity with PDF) */}
       <Modal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        title="Giao diện & Kiểu chữ"
-        description={`Tùy chỉnh hiển thị riêng cho ${fmtMeta.longLabel}.`}
-        size="sm"
+        title="Tuỳ chỉnh trình đọc"
+        description={`Áp dụng ngay cho ${fmtMeta.longLabel}.`}
+        size="lg"
+        footer={
+          <Button size="sm" onClick={() => setSettingsOpen(false)}>
+            Xong
+          </Button>
+        }
       >
-        <div className="space-y-4">
-          {!isFixedLayout && (
-            <div>
-              <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-                Chế độ dàn trang
-              </p>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(
-                  [
-                    { id: 'paginated-single', label: '1 cột', icon: BookOpen },
-                    { id: 'paginated-spread', label: '2 cột', icon: Columns2 },
-                    { id: 'scrolled', label: 'Cuộn dọc', icon: ScrollText },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => updateFlowMode(opt.id)}
-                    className={cn(
-                      'flex flex-col items-center gap-1 rounded-xl border px-2 py-2.5 text-[11px] font-medium transition',
-                      flowMode === opt.id
-                        ? 'border-accent bg-accent-soft text-accent-text'
-                        : 'border-line bg-surface-2/60 text-muted hover:text-ink',
-                    )}
-                  >
-                    <opt.icon size={15} />
-                    <span>{opt.label}</span>
-                  </button>
-                ))}
+        <div className="mb-5 flex items-center gap-1 rounded-full border border-line bg-surface-2/70 p-1">
+          {(
+            [
+              { id: 'layout', label: 'Bố cục', icon: Type },
+              { id: 'light', label: 'Ánh sáng', icon: Sun },
+              { id: 'voice', label: 'Đọc to', icon: Volume2 },
+            ] as const
+          ).map((item) => {
+            const active = settingsTab === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setSettingsTab(item.id)}
+                aria-pressed={active}
+                className={cn(
+                  'flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-2 text-[11.5px] font-medium transition-all',
+                  active ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink-soft',
+                )}
+              >
+                <item.icon size={13} />
+                {item.label}
+              </button>
+            )
+          })}
+        </div>
+
+        {settingsTab === 'layout' && (
+          <div className="space-y-4">
+            {!isFixedLayout && (
+              <div>
+                <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
+                  Chế độ dàn trang
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'paginated-single', label: '1 cột', hint: 'Lật trang gọn mắt', icon: BookOpen },
+                      { id: 'paginated-spread', label: '2 cột', hint: 'Mở đôi màn lớn', icon: Columns2 },
+                      { id: 'scrolled', label: 'Cuộn dọc', hint: 'Trượt liền mạch', icon: ScrollText },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateFlowMode(opt.id)}
+                      className={cn(
+                        'flex flex-col items-start gap-1 rounded-2xl border p-3 text-left transition',
+                        flowMode === opt.id
+                          ? 'border-accent/50 bg-accent-soft text-accent-text'
+                          : 'border-line bg-surface-2/50 text-ink hover:border-ink/20',
+                      )}
+                    >
+                      <opt.icon size={15} />
+                      <span className="text-[11.5px] font-semibold">{opt.label}</span>
+                      <span className="text-[9.5px] text-muted">{opt.hint}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          <div>
-            <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-              Màu nền trang
-            </p>
-            <div className="grid grid-cols-3 gap-1.5">
-              {READER_THEMES.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => update({ readerTheme: t.id })}
-                  className={cn(
-                    'flex items-center gap-2 rounded-xl border px-2.5 py-2 text-[11px] font-medium transition',
-                    prefs.readerTheme === t.id
-                      ? 'border-accent ring-1 ring-accent/40'
-                      : 'border-line hover:border-ink/25',
-                  )}
-                  style={{ background: t.page, color: t.ink }}
-                >
-                  <span className="font-display font-semibold">Aa</span>
-                  <span>{t.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {!isFixedLayout && (
-            <>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-                    Phông chữ
-                  </p>
-                  <div className="grid grid-cols-2 gap-1">
-                    {(
-                      [
-                        { id: 'serif', label: 'Serif' },
-                        { id: 'sans', label: 'Sans' },
-                      ] as const
-                    ).map((f) => (
+            {!isFixedLayout && (
+              <>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
+                      Kiểu chữ
+                    </p>
+                    <div className="grid grid-cols-2 gap-1 rounded-full border border-line bg-surface-2/70 p-0.5">
+                      {(
+                        [
+                          { id: 'serif', label: 'Kinh điển' },
+                          { id: 'sans', label: 'Hiện đại' },
+                        ] as const
+                      ).map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => update({ reflowFont: f.id })}
+                          className={cn(
+                            'h-8 rounded-full text-[11px] font-medium transition',
+                            prefs.reflowFont === f.id
+                              ? 'bg-surface text-ink shadow-xs'
+                              : 'text-muted',
+                          )}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
+                      Căn lề
+                    </p>
+                    <div className="grid grid-cols-2 gap-1 rounded-full border border-line bg-surface-2/70 p-0.5">
                       <button
-                        key={f.id}
                         type="button"
-                        onClick={() => update({ reflowFont: f.id })}
+                        onClick={() => updateTextAlign('justify')}
                         className={cn(
-                          'inline-flex h-8 items-center justify-center gap-1 rounded-lg border text-[11.5px] font-medium',
-                          prefs.reflowFont === f.id
-                            ? 'border-accent bg-accent-soft text-accent-text'
-                            : 'border-line bg-surface-2 text-muted',
+                          'inline-flex h-8 items-center justify-center gap-1 rounded-full text-[11px] font-medium transition',
+                          textAlign === 'justify' ? 'bg-surface text-ink shadow-xs' : 'text-muted',
                         )}
                       >
-                        <Type size={12} /> {f.label}
+                        <AlignJustify size={12} /> Đều
                       </button>
-                    ))}
+                      <button
+                        type="button"
+                        onClick={() => updateTextAlign('left')}
+                        className={cn(
+                          'inline-flex h-8 items-center justify-center gap-1 rounded-full text-[11px] font-medium transition',
+                          textAlign === 'left' ? 'bg-surface text-ink shadow-xs' : 'text-muted',
+                        )}
+                      >
+                        <AlignLeft size={12} /> Trái
+                      </button>
+                    </div>
                   </div>
                 </div>
-                <div>
-                  <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-                    Căn lề
-                  </p>
-                  <div className="grid grid-cols-2 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => updateTextAlign('justify')}
-                      className={cn(
-                        'inline-flex h-8 items-center justify-center gap-1 rounded-lg border text-[11px] font-medium',
-                        textAlign === 'justify'
-                          ? 'border-accent bg-accent-soft text-accent-text'
-                          : 'border-line bg-surface-2 text-muted',
-                      )}
-                    >
-                      <AlignJustify size={12} /> Đều
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => updateTextAlign('left')}
-                      className={cn(
-                        'inline-flex h-8 items-center justify-center gap-1 rounded-lg border text-[11px] font-medium',
-                        textAlign === 'left'
-                          ? 'border-accent bg-accent-soft text-accent-text'
-                          : 'border-line bg-surface-2 text-muted',
-                      )}
-                    >
-                      <AlignLeft size={12} /> Trái
-                    </button>
-                  </div>
-                </div>
-              </div>
 
-              <div className="space-y-3 rounded-2xl border border-line bg-surface-2/50 p-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11.5px] text-ink-soft">Cỡ chữ ({prefs.reflowSize}px)</span>
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      icon={<Minus size={12} />}
-                      onClick={() => update({ reflowSize: clamp(prefs.reflowSize - 1, 13, 30) })}
-                    />
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      icon={<Plus size={12} />}
-                      onClick={() => update({ reflowSize: clamp(prefs.reflowSize + 1, 13, 30) })}
-                    />
+                <div className="space-y-3.5 rounded-2xl border border-line bg-surface-2/50 p-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12px] font-medium text-ink">
+                      Cỡ chữ ({prefs.reflowSize}px)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={<Minus size={12} />}
+                        onClick={() => update({ reflowSize: clamp(prefs.reflowSize - 1, 13, 30) })}
+                      />
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={<Plus size={12} />}
+                        onClick={() => update({ reflowSize: clamp(prefs.reflowSize + 1, 13, 30) })}
+                      />
+                    </div>
                   </div>
-                </div>
-                <label className="block space-y-1">
-                  <div className="flex justify-between text-[11px] text-muted">
-                    <span>Giãn dòng</span>
-                    <span className="tabular-nums">{prefs.reflowLeading.toFixed(2)}</span>
-                  </div>
-                  <input
-                    type="range"
+
+                  <EbookSettingSlider
+                    label="Giãn dòng"
+                    value={prefs.reflowLeading}
                     min={1.3}
                     max={2.2}
                     step={0.05}
-                    value={prefs.reflowLeading}
-                    onChange={(e) => update({ reflowLeading: Number(e.target.value) })}
-                    className="w-full accent-[var(--accent)]"
+                    display={prefs.reflowLeading.toFixed(2)}
+                    onChange={(v) => update({ reflowLeading: v })}
                   />
-                </label>
-                <label className="block space-y-1">
-                  <div className="flex justify-between text-[11px] text-muted">
-                    <span>Độ rộng cột đọc</span>
-                    <span className="tabular-nums">{prefs.reflowWidth}px</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={520}
-                    max={1020}
-                    step={20}
+
+                  <EbookSettingSlider
+                    label="Độ rộng cột đọc"
                     value={prefs.reflowWidth}
-                    onChange={(e) => update({ reflowWidth: Number(e.target.value) })}
-                    className="w-full accent-[var(--accent)]"
+                    min={480}
+                    max={960}
+                    step={20}
+                    display={`${prefs.reflowWidth}px`}
+                    onChange={(v) => update({ reflowWidth: v })}
                   />
-                </label>
+                </div>
+              </>
+            )}
+
+            <EbookSettingToggle
+              title="Chế độ đọc tối giản"
+              hint="Ẩn thanh công cụ, chạm giữa trang để bật lại."
+              checked={prefs.focusMode}
+              onChange={toggleFocus}
+            />
+          </div>
+        )}
+
+        {settingsTab === 'light' && (
+          <div className="space-y-4">
+            <div>
+              <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
+                Nền trang
+              </p>
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                {READER_THEMES.map((option) => {
+                  const active = prefs.readerTheme === option.id
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      onClick={() => update({ readerTheme: option.id })}
+                      aria-pressed={active}
+                      className={cn(
+                        'relative overflow-hidden rounded-xl border p-1 text-left transition-all',
+                        active ? 'border-accent/60 ring-1 ring-accent/35' : 'border-line hover:border-ink/25',
+                      )}
+                    >
+                      <span
+                        className="flex aspect-[4/5] flex-col justify-between rounded-lg p-2"
+                        style={{ background: option.page }}
+                      >
+                        <span className="space-y-1">
+                          <span className="block h-[3px] w-3/4 rounded-full opacity-50" style={{ background: option.ink }} />
+                          <span className="block h-[3px] w-full rounded-full opacity-25" style={{ background: option.ink }} />
+                          <span className="block h-[3px] w-2/3 rounded-full opacity-25" style={{ background: option.ink }} />
+                        </span>
+                        <span className="text-[7px] font-semibold uppercase tracking-[0.12em] opacity-60" style={{ color: option.ink }}>
+                          Aa
+                        </span>
+                      </span>
+                      <span className="mt-1 block px-0.5 pb-0.5 text-center text-[9.5px] font-medium text-ink-soft">
+                        {option.label}
+                      </span>
+                      {active && (
+                        <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-white">
+                          <Check size={9} />
+                        </span>
+                      )}
+                    </button>
+                  )
+                })}
               </div>
-            </>
-          )}
-        </div>
+            </div>
+
+            <div className="space-y-3.5 rounded-2xl border border-line bg-surface-2/50 p-3.5">
+              <EbookSettingSlider
+                label="Độ sáng trang"
+                icon={<Sun size={13} />}
+                value={prefs.brightness}
+                min={0.45}
+                max={1}
+                step={0.01}
+                display={`${Math.round(prefs.brightness * 100)}%`}
+                onChange={(v) => update({ brightness: v })}
+              />
+              <EbookSettingSlider
+                label="Ánh sáng ấm"
+                icon={<Moon size={13} />}
+                value={prefs.warmth}
+                min={0}
+                max={1}
+                step={0.02}
+                display={prefs.warmth === 0 ? 'Tắt' : `${Math.round(prefs.warmth * 100)}%`}
+                onChange={(v) => update({ warmth: v })}
+              />
+            </div>
+
+            <EbookSettingToggle
+              title="Tự làm ấm sau hoàng hôn"
+              hint="Tự giảm ánh sáng xanh sau 20h để bảo vệ mắt."
+              checked={prefs.autoWarm}
+              onChange={() => update({ autoWarm: !prefs.autoWarm })}
+            />
+          </div>
+        )}
+
+        {settingsTab === 'voice' && (
+          <div className="space-y-4">
+            <EbookSettingToggle
+              title="Tự chuyển sang chương tiếp theo"
+              hint="Đọc to liền mạch qua các phần tiếp theo."
+              checked={prefs.autoTurn}
+              onChange={() => update({ autoTurn: !prefs.autoTurn })}
+            />
+
+            <div className="space-y-2 rounded-2xl border border-line bg-surface-2/50 p-3.5">
+              <EbookSettingSlider
+                label="Tốc độ đọc to"
+                icon={<Volume2 size={13} />}
+                value={prefs.ttsRate}
+                min={0.5}
+                max={2}
+                step={0.1}
+                display={`${prefs.ttsRate.toFixed(1)}×`}
+                onChange={(v) => update({ ttsRate: v })}
+              />
+              <p className="text-[10.5px] leading-relaxed text-muted">
+                Giọng đọc dùng bộ tổng hợp của hệ điều hành. Trên iOS/Android, hãy cài giọng tiếng
+                Việt để nghe tự nhiên nhất.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsOpen(false)
+                setShortcutsOpen(true)
+              }}
+              className="flex w-full items-center gap-2.5 rounded-2xl border border-line/80 bg-surface-2/50 p-3 text-left transition-colors hover:bg-surface-2"
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent-text">
+                <Keyboard size={15} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[11.5px] font-semibold text-ink">
+                  Phím tắt trình đọc
+                </span>
+                <span className="mt-0.5 block text-[9.5px] text-muted">
+                  Lật trang, tìm kiếm, AI, đánh dấu, đọc tối giản
+                </span>
+              </span>
+              <span className="text-[10px] text-muted">Xem</span>
+            </button>
+          </div>
+        )}
       </Modal>
 
       {/* Footnote Popover Modal */}
@@ -1858,75 +2468,28 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
         )}
       </Modal>
 
-      {/* Note Draft Dialog */}
-      <Modal
-        open={Boolean(noteDraft)}
-        onClose={() => setNoteDraft(null)}
-        title="Thêm ghi chú"
-        size="sm"
-      >
-        {noteDraft && (
-          <div className="space-y-3">
-            <p className="rounded-xl border border-line bg-surface-2/60 p-2.5 text-[12px] italic text-ink-soft">
-              “{noteDraft.selection.text.slice(0, 260)}”
-            </p>
-            <div className="flex items-center gap-2">
-              {(Object.keys(HIGHLIGHT_COLORS) as HighlightColor[]).map((colorId) => (
-                <button
-                  key={colorId}
-                  type="button"
-                  onClick={() => setNoteDraft({ ...noteDraft, color: colorId })}
-                  className={cn(
-                    'h-6 w-6 rounded-full border-2 transition',
-                    noteDraft.color === colorId ? 'border-ink scale-110' : 'border-transparent',
-                  )}
-                  style={{ background: HIGHLIGHT_FILL[colorId] }}
-                />
-              ))}
-            </div>
-            <textarea
-              rows={3}
-              value={noteDraft.note}
-              onChange={(e) => setNoteDraft({ ...noteDraft, note: e.target.value })}
-              placeholder="Viết suy nghĩ hoặc ghi chú của bạn…"
-              className="w-full rounded-xl border border-line bg-surface-2 px-3 py-2 text-[12.5px] text-ink outline-none focus:border-accent"
-              autoFocus
-            />
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setNoteDraft(null)}>
-                Huỷ
-              </Button>
-              <Button
-                size="sm"
-                onClick={async () => {
-                  const draft = noteDraft
-                  setNoteDraft(null)
-                  await createHighlightFromSelection(draft.selection, draft.color, draft.note)
-                }}
-              >
-                Lưu ghi chú
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
+      {/* Shared Highlight / Note Modals (identical to PDF Reader) */}
+      <NoteDraftDialog
+        selection={noteDraftPayload}
+        onClose={() => setNoteDraftSelection(null)}
+        onSave={(color, note) => {
+          if (!noteDraftSelection) return
+          const target = noteDraftSelection
+          setNoteDraftSelection(null)
+          void createHighlightFromSelection(target, color, note)
+        }}
+      />
 
-      {/* Edit Highlight Dialog */}
-      <Modal
-        open={Boolean(editingHighlight)}
+      <EditHighlightDialog
+        highlight={editingHighlight}
         onClose={() => setEditingHighlight(null)}
-        title="Chỉnh sửa tô sáng"
-        size="sm"
-      >
-        {editingHighlight && (
-          <EditEbookHighlightForm
-            highlight={editingHighlight}
-            onCancel={() => setEditingHighlight(null)}
-            onDelete={() => void handleDeleteHighlight(editingHighlight)}
-            onSave={(color, note) => void handleUpdateHighlight(editingHighlight, color, note)}
-          />
-        )}
-      </Modal>
+        onSave={(color, note) => {
+          if (editingHighlight) void handleUpdateHighlight(editingHighlight, color, note)
+        }}
+        onDelete={() => {
+          if (editingHighlight) void handleDeleteHighlight(editingHighlight)
+        }}
+      />
 
       {/* Selection AI Modal */}
       <SelectionAiModal
@@ -1962,7 +2525,95 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
         }}
       />
 
+      <ReaderShortcutsModal
+        open={shortcutsOpen}
+        mode="ebook"
+        onClose={() => setShortcutsOpen(false)}
+      />
+
       <ShareBookModal book={shareOpen ? activeBook : null} onClose={() => setShareOpen(false)} />
+    </div>
+  )
+}
+
+function EbookSettingSlider({
+  label,
+  icon,
+  value,
+  min,
+  max,
+  step,
+  display,
+  onChange,
+}: {
+  label: string
+  icon?: ReactNode
+  value: number
+  min: number
+  max: number
+  step: number
+  display: string
+  onChange: (value: number) => void
+}) {
+  const pct = ((value - min) / Math.max(0.0001, max - min)) * 100
+  return (
+    <label className="block space-y-1.5">
+      <div className="flex items-center justify-between text-[11.5px]">
+        <span className="flex items-center gap-1.5 font-medium text-ink">
+          {icon && <span className="text-accent-text">{icon}</span>}
+          {label}
+        </span>
+        <span className="tabular-nums text-muted">{display}</span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="range"
+        style={{ '--range-progress': `${pct}%` } as CSSProperties}
+      />
+    </label>
+  )
+}
+
+function EbookSettingToggle({
+  title,
+  hint,
+  checked,
+  onChange,
+}: {
+  title: string
+  hint: string
+  checked: boolean
+  onChange: () => void
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface-2/50 px-3.5 py-2.5">
+      <div className="min-w-0">
+        <p className="text-[12px] font-semibold text-ink">{title}</p>
+        <p className="text-[10.5px] text-muted">{hint}</p>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={title}
+        onClick={onChange}
+        className={cn(
+          'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors',
+          checked ? 'bg-accent' : 'bg-ink/20',
+        )}
+      >
+        <span
+          className={cn(
+            'block h-5 w-5 rounded-full bg-white shadow transition-transform',
+            checked && 'translate-x-5',
+          )}
+        />
+      </button>
     </div>
   )
 }
@@ -1999,104 +2650,46 @@ function EbookTocRow({
   activeLabel: string
   onSelect: (href: string | null | undefined) => void
 }) {
-  const [expanded, setExpanded] = useState(item.depth < 1)
+  const [expanded, setExpanded] = useState(true)
   const hasChildren = item.children.length > 0
-  const isActive = activeLabel && item.title === activeLabel
+  const isActive = Boolean(activeLabel && item.title === activeLabel)
 
   return (
     <div>
-      <div
-        className={cn(
-          'flex items-center gap-1 rounded-xl px-2 py-1.5 transition',
-          isActive
-            ? 'bg-accent/15 font-semibold text-accent'
-            : 'hover:bg-[var(--reader-hover)]',
-        )}
-        style={{ paddingLeft: `${8 + item.depth * 14}px` }}
-      >
+      <div className="flex items-center gap-0.5">
         {hasChildren ? (
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            className="flex h-5 w-5 shrink-0 items-center justify-center rounded reader-muted hover:text-current"
+            className="reader-btn h-6 w-6 shrink-0"
+            aria-label={expanded ? 'Thu gọn mục' : 'Mở rộng mục'}
           >
-            {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            <ChevronDown
+              size={12}
+              className={cn('transition-transform', !expanded && '-rotate-90')}
+            />
           </button>
         ) : (
-          <span className="w-5 shrink-0" />
+          <span className="w-6 shrink-0" />
         )}
         <button
           type="button"
           onClick={() => onSelect(item.href)}
-          className="min-w-0 flex-1 truncate text-left text-[12px]"
+          className={cn(
+            'min-w-0 flex-1 truncate rounded-xl px-2.5 py-2 text-left text-[12px] transition',
+            isActive
+              ? 'bg-accent/15 font-semibold text-accent'
+              : 'hover:bg-[var(--reader-hover)]',
+          )}
         >
           {item.title}
         </button>
       </div>
       {hasChildren && expanded && (
-        <EbookTocTree
-          items={item.children}
-          activeLabel={activeLabel}
-          onSelect={onSelect}
-        />
-      )}
-    </div>
-  )
-}
-
-function EditEbookHighlightForm({
-  highlight,
-  onCancel,
-  onDelete,
-  onSave,
-}: {
-  highlight: Highlight
-  onCancel: () => void
-  onDelete: () => void
-  onSave: (color: HighlightColor, note: string) => void
-}) {
-  const [color, setColor] = useState<HighlightColor>(highlight.color)
-  const [note, setNote] = useState(highlight.note)
-
-  return (
-    <div className="space-y-3">
-      <p className="rounded-xl border border-line bg-surface-2/60 p-2.5 text-[12px] italic text-ink-soft">
-        “{highlight.text.slice(0, 260)}”
-      </p>
-      <div className="flex items-center gap-2">
-        {(Object.keys(HIGHLIGHT_COLORS) as HighlightColor[]).map((colorId) => (
-          <button
-            key={colorId}
-            type="button"
-            onClick={() => setColor(colorId)}
-            className={cn(
-              'h-6 w-6 rounded-full border-2 transition',
-              color === colorId ? 'border-ink scale-110' : 'border-transparent',
-            )}
-            style={{ background: HIGHLIGHT_FILL[colorId] }}
-          />
-        ))}
-      </div>
-      <textarea
-        rows={3}
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        placeholder="Ghi chú…"
-        className="w-full rounded-xl border border-line bg-surface-2 px-3 py-2 text-[12.5px] text-ink outline-none focus:border-accent"
-      />
-      <div className="flex items-center justify-between">
-        <Button variant="ghost" size="sm" onClick={onDelete} className="text-red-500">
-          Xoá
-        </Button>
-        <div className="flex gap-2">
-          <Button variant="ghost" size="sm" onClick={onCancel}>
-            Huỷ
-          </Button>
-          <Button size="sm" onClick={() => onSave(color, note)}>
-            Lưu
-          </Button>
+        <div className="ml-4 border-l border-[var(--reader-line)] pl-1.5">
+          <EbookTocTree items={item.children} activeLabel={activeLabel} onSelect={onSelect} />
         </div>
-      </div>
+      )}
     </div>
   )
 }

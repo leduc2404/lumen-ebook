@@ -492,6 +492,16 @@ html.dark[data-accent='rose'] {
   );
 }
 
+.range[dir='rtl']::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    to left,
+    var(--accent) 0%,
+    var(--accent) var(--range-progress),
+    color-mix(in oklab, var(--ink) 14%, transparent) var(--range-progress),
+    color-mix(in oklab, var(--ink) 14%, transparent) 100%
+  );
+}
+
 .range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
@@ -614,30 +624,32 @@ html.dark[data-accent='rose'] {
   -webkit-backdrop-filter: blur(26px) saturate(1.35);
 }
 
-.reader-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--reader-ink);
-  border-radius: 999px;
-  transition:
-    background-color 0.18s ease,
-    color 0.18s ease,
-    transform 0.18s ease;
-}
-.reader-btn:hover {
-  background: var(--reader-hover);
-}
-.reader-btn:active {
-  transform: scale(0.96);
-}
-.reader-btn[data-active='true'] {
-  background: var(--reader-active);
-  color: var(--accent-text);
-}
-.reader-shell[data-reader-theme='night'] .reader-btn[data-active='true'],
-.reader-shell[data-reader-theme='dim'] .reader-btn[data-active='true'] {
-  color: var(--reader-ink);
+@layer components {
+  .reader-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--reader-ink);
+    border-radius: 999px;
+    transition:
+      background-color 0.18s ease,
+      color 0.18s ease,
+      transform 0.18s ease;
+  }
+  .reader-btn:hover {
+    background: var(--reader-hover);
+  }
+  .reader-btn:active {
+    transform: scale(0.96);
+  }
+  .reader-btn[data-active='true'] {
+    background: var(--reader-active);
+    color: var(--accent-text);
+  }
+  .reader-shell[data-reader-theme='night'] .reader-btn[data-active='true'],
+  .reader-shell[data-reader-theme='dim'] .reader-btn[data-active='true'] {
+    color: var(--reader-ink);
+  }
 }
 
 .reader-muted {
@@ -734,7 +746,8 @@ html.dark[data-accent='rose'] {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 6px;
+  max-width: calc(100vw - 16px);
+  padding: 5px 6px;
   border-radius: 999px;
   background: color-mix(in oklab, var(--elevated) 94%, transparent);
   border: 1px solid var(--line);

@@ -356,9 +356,15 @@ export default defineConfig({
     }),
   ],
   resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
-    },
+    alias: [
+      { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
+      {
+        find: /^pdfjs-dist$/,
+        replacement: fileURLToPath(
+          new URL('./node_modules/pdfjs-dist/legacy/build/pdf.mjs', import.meta.url),
+        ),
+      },
+    ],
   },
   server: {
     // Reachable from phones and tablets on the same network.

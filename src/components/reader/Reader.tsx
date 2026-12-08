@@ -26,22 +26,17 @@ import {
   Maximize2,
   Minimize2,
   MoreHorizontal,
-  Pause,
-  Play,
   RotateCw,
   Search,
-  Settings2,
   Share2,
-  SkipBack,
-  SkipForward,
   Sparkles,
   Type,
   Volume2,
-  X,
 } from 'lucide-react'
 import { ShareBookModal } from '@/components/cloud/ShareBookModal'
 import { PagedView } from '@/components/reader/PagedView'
 import { nextPage, previousPage } from '@/components/reader/paging'
+import { MobileReaderDock, UnifiedTtsBar } from '@/components/reader/ReaderChrome'
 import { ReflowView } from '@/components/reader/ReflowView'
 import { ScrollView, type ViewHandle } from '@/components/reader/ScrollView'
 import { ReaderPanel, type ReaderTab } from '@/components/reader/ReaderPanel'
@@ -1609,6 +1604,7 @@ export function Reader({ book, doc }: ReaderProps) {
           </span>
         )}
 
+        {/* Desktop primary controls (on mobile these live cleanly in MobileReaderDock) */}
         <button
           type="button"
           onClick={() => togglePanel('ai')}
@@ -1617,7 +1613,7 @@ export function Reader({ book, doc }: ReaderProps) {
           aria-pressed={panelOpen && panelTab === 'ai'}
           data-active={panelOpen && panelTab === 'ai'}
           className={cn(
-            'reader-btn relative inline-flex h-9 shrink-0 items-center gap-1.5 px-2.5 text-[11.5px] font-semibold',
+            'reader-btn relative hidden h-9 shrink-0 items-center gap-1.5 px-2.5 text-[11.5px] font-semibold md:inline-flex',
             panelOpen && panelTab === 'ai'
               ? 'border border-accent/35 bg-accent-soft text-accent-text'
               : 'border border-[var(--reader-line)] bg-[var(--reader-hover)]/70',
@@ -1630,7 +1626,7 @@ export function Reader({ book, doc }: ReaderProps) {
               translation.job?.running && 'animate-pulse',
             )}
           />
-          <span className="hidden sm:inline">AI</span>
+          <span>AI</span>
           {translation.translatedCount > 0 && (
             <span className="h-1.5 w-1.5 rounded-full bg-accent" />
           )}
@@ -1644,7 +1640,7 @@ export function Reader({ book, doc }: ReaderProps) {
           }}
           active={settingsOpen}
           data-active={settingsOpen}
-          className="reader-btn h-9 w-9"
+          className="reader-btn hidden h-9 w-9 md:inline-flex"
         >
           <Type size={17} />
         </IconButton>
@@ -1654,7 +1650,7 @@ export function Reader({ book, doc }: ReaderProps) {
           onClick={() => togglePanel('search')}
           active={panelOpen && panelTab === 'search'}
           data-active={panelOpen && panelTab === 'search'}
-          className="reader-btn h-9 w-9"
+          className="reader-btn hidden h-9 w-9 md:inline-flex"
         >
           <Search size={17} />
         </IconButton>
@@ -1664,15 +1660,23 @@ export function Reader({ book, doc }: ReaderProps) {
           onClick={() => togglePanel('toc')}
           active={panelOpen && panelTab !== 'search' && panelTab !== 'ai'}
           data-active={panelOpen && panelTab !== 'search' && panelTab !== 'ai'}
-          className="reader-btn h-9 w-9"
+          className="reader-btn hidden h-9 w-9 md:inline-flex"
         >
           <List size={17} />
+        </IconButton>
+        <IconButton
+          label={currentBookmark ? 'Bỏ dấu trang (B)' : 'Đánh dấu trang (B)'}
+          size="sm"
+          onClick={() => void toggleBookmark()}
+          className={cn('reader-btn h-9 w-9 shrink-0', currentBookmark && 'text-accent')}
+        >
+          <BookmarkIcon size={17} fill={currentBookmark ? 'currentColor' : 'none'} />
         </IconButton>
         <Dropdown
           label="Tuỳ chọn khác"
           options={moreOptions}
           trigger={<MoreHorizontal size={18} />}
-          triggerClassName="reader-btn h-9 w-9 justify-center rounded-full"
+          triggerClassName="reader-btn h-9 w-9 shrink-0 justify-center rounded-full"
           menuClassName="w-64"
         />
       </header>
@@ -1767,64 +1771,22 @@ export function Reader({ book, doc }: ReaderProps) {
             />
           )}
 
-          {ttsOpen && (
-            <div className="reader-tts absolute bottom-[86px] left-1/2 z-30 w-[calc(100%-1.5rem)] max-w-[560px] -translate-x-1/2 rounded-2xl p-2.5 md:bottom-5">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={toggleSpeechPause}
-                  aria-label={speechState.paused ? 'Tiếp tục đọc' : 'Tạm dừng đọc'}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full accent-gradient text-white shadow-[0_8px_22px_-10px_var(--accent)]"
-                >
-                  {speechState.paused ? (
-                    <Play size={16} className="ml-0.5 fill-current" />
-                  ) : (
-                    <Pause size={16} className="fill-current" />
-                  )}
-                </button>
-
-                <div className="min-w-0 flex-1 px-1">
-                  <div className="flex items-center gap-1.5 text-[8px] font-medium uppercase tracking-[0.1em] reader-muted">
-                    <Volume2 size={9} />
-                    {speechState.sentence
-                      ? `Trang ${ttsPage} · ${speechState.index + 1}/${speechState.total}`
-                      : `Đang chuẩn bị trang ${ttsPage}…`}
-                  </div>
-                  <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug">
-                    {speechState.sentence || 'Đang tải nội dung để đọc…'}
-                  </p>
-                </div>
-
-                <IconButton
-                  label="Câu trước"
-                  size="sm"
-                  onClick={previousSentence}
-                  className="reader-btn h-8 w-8"
-                >
-                  <SkipBack size={14} />
-                </IconButton>
-                <IconButton
-                  label="Câu tiếp theo"
-                  size="sm"
-                  onClick={nextSentence}
-                  className="reader-btn h-8 w-8"
-                >
-                  <SkipForward size={14} />
-                </IconButton>
-                <span className="hidden shrink-0 rounded-full border border-[var(--reader-line)] px-1.5 py-1 text-[8.5px] font-semibold tabular-nums reader-muted sm:inline">
-                  {prefs.ttsRate.toFixed(1)}×
-                </span>
-                <IconButton
-                  label="Dừng đọc"
-                  size="sm"
-                  onClick={stopSpeechAndClose}
-                  className="reader-btn h-8 w-8"
-                >
-                  <X size={15} />
-                </IconButton>
-              </div>
-            </div>
-          )}
+          <UnifiedTtsBar
+            open={ttsOpen}
+            mobileDockVisible={isCompact && !prefs.focusMode && showChrome}
+            paused={speechState.paused}
+            statusLabel={
+              speechState.sentence
+                ? `Trang ${ttsPage} · ${speechState.index + 1}/${speechState.total}`
+                : `Đang chuẩn bị trang ${ttsPage}…`
+            }
+            sentence={speechState.sentence}
+            rate={prefs.ttsRate}
+            onTogglePause={toggleSpeechPause}
+            onPrev={previousSentence}
+            onNext={nextSentence}
+            onClose={stopSpeechAndClose}
+          />
 
           {immersive && !showChrome && (
             <button
@@ -1844,85 +1806,63 @@ export function Reader({ book, doc }: ReaderProps) {
           )}
 
           {isCompact && !prefs.focusMode && (
-            <div
-              ref={attachFooter}
-              className={cn(
-                'pointer-events-none absolute inset-x-2 bottom-2 z-30 pb-[env(safe-area-inset-bottom)] transition-all duration-300 md:hidden',
-                !showChrome && 'translate-y-[140%] opacity-0',
-              )}
-            >
-              <div className="reader-surface pointer-events-auto flex items-center gap-1.5 rounded-2xl border p-1.5 shadow-[0_18px_45px_-24px_rgba(0,0,0,0.5)]">
-                <button
-                  type="button"
-                  onClick={goPrevious}
-                  disabled={currentPage <= 1}
-                  aria-label="Trang trước"
-                  className="reader-btn h-9 w-9 shrink-0 disabled:opacity-30"
-                >
-                  <ChevronLeft size={18} />
-                </button>
-                <div className="min-w-0 flex-1 px-0.5">
-                  <div className="flex items-center justify-between text-[8px] font-medium tabular-nums reader-muted">
-                    <span>
-                      Trang{' '}
-                      <span className="font-semibold text-[var(--reader-ink)]">{currentPage}</span>
-                    </span>
-                    <span>{formatNumber(numPages)}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={1}
-                    max={numPages}
-                    step={1}
-                    value={currentPage}
-                    onChange={(event) => {
-                      stopSpeechAndClose()
-                      revealPage(Number(event.target.value))
-                    }}
-                    className="range mt-0.5"
-                    style={{ '--range-progress': `${progressPercent}%` } as CSSProperties}
-                    aria-label="Chọn trang"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={goNext}
-                  disabled={currentPage >= numPages}
-                  aria-label="Trang sau"
-                  className="reader-btn h-9 w-9 shrink-0 disabled:opacity-30"
-                >
-                  <ChevronRight size={18} />
-                </button>
-                <span className="mx-0.5 h-5 w-px bg-[var(--reader-line)]" aria-hidden="true" />
-                <button
-                  type="button"
-                  onClick={() => openPanel('ai')}
-                  aria-label="Mở Trợ lý AI"
-                  className="reader-btn h-9 w-9 shrink-0"
-                >
-                  <Sparkles size={16} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openPanel('toc')}
-                  aria-label="Mở mục lục"
-                  className="reader-btn h-9 w-9 shrink-0"
-                >
-                  <List size={17} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
+            <MobileReaderDock
+              visible={showChrome}
+              attachRef={attachFooter}
+              progressPercent={progressPercent}
+              rangeMin={1}
+              rangeMax={numPages}
+              rangeValue={currentPage}
+              onRangeChange={(val) => {
+                stopSpeechAndClose()
+                revealPage(val)
+              }}
+              progressLabel={`${formatNumber(currentPage)}/${formatNumber(numPages)}`}
+              onTapProgress={() => openPanel('pages')}
+              onPrev={goPrevious}
+              onNext={goNext}
+              prevDisabled={currentPage <= 1}
+              nextDisabled={currentPage >= numPages}
+              actions={[
+                {
+                  id: 'toc',
+                  label: 'Mục lục',
+                  icon: <List size={17} />,
+                  active: panelOpen && panelTab !== 'search' && panelTab !== 'ai',
+                  onClick: () => togglePanel('toc'),
+                },
+                {
+                  id: 'search',
+                  label: 'Tìm',
+                  icon: <Search size={17} />,
+                  active: panelOpen && panelTab === 'search',
+                  onClick: () => togglePanel('search'),
+                },
+                {
+                  id: 'settings',
+                  label: 'Giao diện',
+                  icon: <Type size={17} />,
+                  active: settingsOpen,
+                  onClick: () => {
                     setSettingsTab('layout')
                     setSettingsOpen(true)
-                  }}
-                  aria-label="Tuỳ chỉnh trình đọc"
-                  className="reader-btn h-9 w-9 shrink-0"
-                >
-                  <Settings2 size={16} />
-                </button>
-              </div>
-            </div>
+                  },
+                },
+                {
+                  id: 'ai',
+                  label: 'AI',
+                  icon: (
+                    <Sparkles
+                      size={17}
+                      className={cn(translation.job?.running && 'animate-pulse text-accent')}
+                    />
+                  ),
+                  active: panelOpen && panelTab === 'ai',
+                  badgeDot: translation.translatedCount > 0,
+                  onClick: () => togglePanel('ai'),
+                },
+              ]}
+            />
           )}
 
           {selection && (
