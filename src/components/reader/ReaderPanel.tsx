@@ -23,6 +23,7 @@ import { RENDER_PRIORITY, schedulePdfTask } from '@/lib/pdfScheduler'
 import type { Bookmark, DocumentInsight, Highlight, SearchHit, TocItem } from '@/lib/types'
 import { cn, formatNumber, HIGHLIGHT_COLORS, relativeTime } from '@/lib/utils'
 import { findVietnameseMatches } from '@/lib/vietnameseSearch'
+import { downloadNotesMarkdown } from '@/lib/notesMarkdown'
 
 export type ReaderTab = 'toc' | 'pages' | 'search' | 'marks' | 'notes' | 'ai'
 
@@ -846,33 +847,7 @@ function NotesTab({
 
   const handleExportNotes = () => {
     if (sorted.length === 0) return
-    const lines: string[] = [
-      `# Ghi chú & Highlight — ${bookTitle}`,
-      '',
-      `> **Tác giả:** ${bookAuthor}`,
-      `> **Số đoạn đã lưu:** ${sorted.length}`,
-      '',
-      '---',
-      '',
-    ]
-    for (const item of sorted) {
-      lines.push(`### Trang ${item.page}`)
-      lines.push(`> “${item.text}”`)
-      if (item.note) {
-        lines.push('', item.note)
-      }
-      lines.push('', '---', '')
-    }
-    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    const safeTitle = bookTitle.replace(/[\\/:*?"<>|]+/g, '').slice(0, 48).trim() || 'Lumen'
-    a.href = url
-    a.download = `${safeTitle} - Ghi chu.md`
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500)
+    downloadNotesMarkdown(bookTitle, bookAuthor, sorted)
     toast.success(`Đã xuất ${sorted.length} ghi chú ra tệp Markdown (.md)`)
   }
 
