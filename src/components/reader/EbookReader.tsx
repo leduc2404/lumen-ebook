@@ -10,6 +10,7 @@ import {
 import { Link, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { toast } from 'sonner'
+import { downloadNotesMarkdown } from '@/lib/notesMarkdown'
 import {
   AlignJustify,
   AlignLeft,
@@ -1964,6 +1965,22 @@ export function EbookReader({ book, foliateBook }: EbookReaderProps) {
 
             {panelTab === 'notes' && (
               <div className="space-y-2.5">
+                {highlightList.length > 0 && (
+                  <div className="flex justify-end">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        downloadNotesMarkdown(activeBook.title, activeBook.author, highlightList, 'section')
+                        toast.success(`Đã xuất ${highlightList.length} ghi chú ra tệp Markdown (.md)`)
+                      }}
+                      className="h-7 gap-1 px-2 text-[10.5px]"
+                    >
+                      <Download size={11} />
+                      Xuất .md
+                    </Button>
+                  </div>
+                )}
                 {highlightList.length === 0 ? (
                   <p className="py-6 text-center text-[11.5px] reader-muted">
                     Bôi đen bất kỳ đoạn văn nào trong sách để tô sáng, ghi chú hoặc hỏi AI.
