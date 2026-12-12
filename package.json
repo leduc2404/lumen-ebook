@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@fontsource/be-vietnam-pro": "^5.3.0",
-    "@fontsource/noto-serif": "^5.3.0",
+    "@fontsource/noto-serif": "^5.3.1",
     "@zip.js/zip.js": "^2.25.1",
     "7z-wasm": "^1.2.0",
     "clsx": "^2.1.1",
