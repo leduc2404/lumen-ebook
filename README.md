@@ -4,6 +4,17 @@ Local-first multi-format PDF, ebook, and comic reader PWA with SHA-256 persisten
 
 **Live:** [leducisme.cv/lumen/](https://leducisme.cv/lumen/) · **Stack:** TypeScript, React 19, Vite 8, Tailwind CSS v4, Dexie, PDF.js · **Author:** [Lê Đức](https://leducisme.cv)
 
+
+<p align="center">
+  <a href="https://leducisme.cv/lumen/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./docs/preview-dark.png" />
+      <source media="(prefers-color-scheme: light)" srcset="./docs/preview-light.png" />
+      <img alt="Lumen — Local-first PDF and ebook reader interface" src="./docs/preview-light.png" width="100%" />
+    </picture>
+  </a>
+</p>
+
 ---
 
 ## Overview
