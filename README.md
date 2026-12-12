@@ -1,32 +1,40 @@
-# React + TypeScript + Vite
+# Lumen
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Local-first multi-format PDF, ebook, and comic reader PWA with SHA-256 persistence, spaced-repetition review, optional cloud sync, and a BYOK AI reading panel.
 
-Currently, two official plugins are available:
+**Live:** [leducisme.cv/lumen/](https://leducisme.cv/lumen/) · **Stack:** TypeScript, React 19, Vite 8, Tailwind CSS v4, Dexie, PDF.js · **Author:** [Lê Đức](https://leducisme.cv)
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+---
 
-## React Compiler
+## Overview
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Lumen is engineered as an offline-capable personal reading workspace with Vietnamese-first typography (`Be Vietnam Pro` and `Noto Serif`). Documents stay stored locally in IndexedDB via Dexie, with optional Firebase / Supabase sync when configured.
 
-## Expanding the Oxlint configuration
+## Core Capabilities
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
+- **Multi-Format & Archive Support** — Reads PDF via `pdfjs-dist` and unpacks archive-backed reading formats (`.zip`, `.7z`, `.rar`) directly in the browser using `@zip.js/zip.js`, `7z-wasm`, `fflate`, and `node-unrar-js`.
+- **Local-First Persistence** — Stores library metadata, reading progress, annotations, and search state in IndexedDB (`dexie` / `dexie-react-hooks`) with SHA-256 asset identity and offline PWA caching (`vite-plugin-pwa`).
+- **Reading & Study Workspace** — Dedicated ebook, page-turn (`PagedView`), and comic readers, alongside an integrated BYOK AI panel (`AiPanelTab` / `AiMarkdown`).
+- **Optional Cloud Sync & Book Sharing** — Supports Firebase authentication and cloud backup (`VITE_STORAGE_PROVIDER=auto`, defaulting to Firestore chunks or optional Supabase Storage).
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+## Technical Stack
+
+| Layer | Technologies |
+|---|---|
+| **UI & Routing** | React 19, TypeScript, React Router 7, Tailwind CSS v4, Lucide Icons, Sonner |
+| **Storage & Offline** | Dexie (IndexedDB), `vite-plugin-pwa` |
+| **Document & Archive Engines** | `pdfjs-dist`, `@zip.js/zip.js`, `7z-wasm`, `fflate`, `node-unrar-js` |
+| **Typography** | `@fontsource/be-vietnam-pro`, `@fontsource/noto-serif` |
+| **Optional Cloud** | Firebase (`firebase`), Supabase Storage |
+
+## Local Development
+
+```bash
+npm install
+npm run dev      # Start Vite dev server
+npm run build    # Type-check and build production bundle
+npm run lint     # Run oxlint
+npm run preview  # Preview production build
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+To enable optional cloud sync, copy `.env.example` to `.env` and fill in your `VITE_FIREBASE_*` (and optional `VITE_SUPABASE_*`) variables.
