@@ -54,7 +54,7 @@ import {
 } from '@/lib/db'
 import { firebaseErrorMessage } from '@/lib/firebase'
 import { bookCategory, SUPPORTED_FILE_ACCEPT } from '@/lib/formats'
-import { downloadTextFile, exportBookNotesMarkdown, slugifyFilename } from '@/lib/exportNotes'
+import { downloadTextFile, exportBookNotesMarkdown, notesMarkdownFilename } from '@/lib/exportNotes'
 import { useImporter } from '@/lib/importerContext'
 import { renameBook } from '@/lib/library'
 import { usePreferences, type SortMode } from '@/lib/preferencesContext'
@@ -295,7 +295,7 @@ export function LibraryPage() {
         db.bookmarks.where('bookId').equals(book.id).toArray(),
       ]).then(([hl, bm]) => {
         const md = exportBookNotesMarkdown(book, hl, bm)
-        downloadTextFile(`${slugifyFilename(book.title)}-notes.md`, md, 'text/markdown;charset=utf-8')
+        downloadTextFile(notesMarkdownFilename(book.title), md, 'text/markdown;charset=utf-8')
         toast.success(`Đã xuất ghi chú của “${book.title}” (.md)`)
       })
     },

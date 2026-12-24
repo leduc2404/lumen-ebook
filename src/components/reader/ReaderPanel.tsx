@@ -20,7 +20,7 @@ import { AiPanelTab } from '@/components/reader/AiPanelTab'
 import { Button, IconButton, Spinner } from '@/components/ui/Button'
 import type { PdfAgentContext } from '@/lib/aiPdfAgent'
 import type { TranslationDisplayMode, TranslationJobState } from '@/lib/aiTranslator'
-import { downloadTextFile, exportBookNotesMarkdown, slugifyFilename } from '@/lib/exportNotes'
+import { downloadTextFile, exportBookNotesMarkdown, notesMarkdownFilename } from '@/lib/exportNotes'
 import { RENDER_PRIORITY, schedulePdfTask } from '@/lib/pdfScheduler'
 import type { Book, Bookmark, DocumentInsight, Highlight, SearchHit, TocItem } from '@/lib/types'
 import { cn, formatNumber, HIGHLIGHT_COLORS, relativeTime } from '@/lib/utils'
@@ -854,7 +854,7 @@ function NotesTab({
   const handleExportNotes = () => {
     if (sorted.length === 0 && bookmarks.length === 0) return
     const md = exportBookNotesMarkdown(book, sorted, bookmarks)
-    downloadTextFile(`${slugifyFilename(book.title)}-notes.md`, md, 'text/markdown;charset=utf-8')
+    downloadTextFile(notesMarkdownFilename(book.title), md, 'text/markdown;charset=utf-8')
     toast.success(`Đã xuất ${sorted.length} ghi chú chuẩn Obsidian (.md)`)
   }
 

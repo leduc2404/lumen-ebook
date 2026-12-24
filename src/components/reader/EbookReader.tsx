@@ -101,7 +101,7 @@ import {
   type ReadingFont,
 } from '@/lib/preferencesContext'
 import { splitIntoSentences, type SelectionPayload } from '@/lib/readerText'
-import { downloadTextFile, exportBookNotesMarkdown, slugifyFilename } from '@/lib/exportNotes'
+import { downloadTextFile, exportBookNotesMarkdown, notesMarkdownFilename } from '@/lib/exportNotes'
 import { applyBionicToDocument } from '@/lib/readingEnhancers'
 import type {
   Book,
@@ -1366,8 +1366,8 @@ export function EbookReader({
   }, [currentSection, getSectionText])
 
   const handleExportBookNotes = useCallback(() => {
-    const md = exportBookNotesMarkdown(activeBook, highlightList, bookmarkList)
-    downloadTextFile(`${slugifyFilename(activeBook.title)}-notes.md`, md, 'text/markdown;charset=utf-8')
+    const md = exportBookNotesMarkdown(activeBook, highlightList, bookmarkList, 'section')
+    downloadTextFile(notesMarkdownFilename(activeBook.title), md, 'text/markdown;charset=utf-8')
     toast.success('Đã xuất ghi chú chuẩn Obsidian (.md)')
   }, [activeBook, bookmarkList, highlightList])
 

@@ -1,5 +1,6 @@
 import type { Book, Bookmark, Highlight } from '@/lib/types'
 import { HIGHLIGHT_COLORS } from '@/lib/utils'
+import { bookCategory } from '@/lib/formats'
 
 export function downloadTextFile(
   filename: string,
@@ -17,8 +18,51 @@ export function downloadTextFile(
   window.setTimeout(() => URL.revokeObjectURL(url), 1500)
 }
 
-function escapeYaml(raw: string): string {
-  return raw.replace(/"/g, '\\"')
+// JSON string escapes are valid in YAML double-quoted scalars, including newlines and backslashes.
+const yamlString = (value: string) => JSON.stringify(value)
+  .replace(/[\u0085\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
+
+const normalizeLines = (value: string) => value.replace(/\r\n?/g, '\n')
+const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim()
+
+// These fields are plain text. Leave ordinary inline punctuation readable;
+// Preserve ordinary '!', '-', and '.', while escaping block markers and inline syntax.
+function escapeMarkdown(value: string) {
+  return value
+    .replace(/[\\`*_{}[\]<>#|~]/g, '\\$&')
+    .replace(/&(?=#[0-9]+;|#[xX][0-9a-fA-F]+;|[a-zA-Z][a-zA-Z0-9]*;)/g, '\\&')
+    .replace(/={2,}/g, (run) => run.replace(/=/g, '\\='))
+    .replace(/^([0-9]{1,9})([.)])(?=[ \t]|$)/, '$1\\$2')
+    .replace(/^[+=-](?=[ \t=-]|$)/, '\\$&')
+}
+
+function quoteMarkdown(value: string): string[] {
+  return normalizeLines(value).split('\n').map((line) => {
+    if (!line.trim()) return '>'
+    // A literal run of indentation would become a code block inside a quote.
+    const indent = line.match(/^[ \t]+/)?.[0] ?? ''
+    const encodedIndent = indent.replace(/ /g, '&#32;').replace(/\t/g, '&#9;')
+    return `> ${encodedIndent}${escapeMarkdown(line.slice(indent.length))}`
+  })
+}
+
+/** Keep Vietnamese and whole emoji in Markdown filenames, without changing image exports. */
+export function notesMarkdownFilename(title: string): string {
+  const portable = oneLine(Array.from(title.normalize('NFC'), (char) => {
+    const code = char.charCodeAt(0)
+    return code < 32 || code === 127 || /[\\/:*?"<>|]/.test(char) ? ' ' : char
+  }).join(''))
+  const segments = typeof Intl.Segmenter === 'function'
+    ? Array.from(new Intl.Segmenter().segment(portable), ({ segment }) => segment)
+    : Array.from(portable)
+  let stem = ''
+  let length = 0
+  for (const segment of segments) {
+    length += Array.from(segment).length
+    if (length > 60) break
+    stem += segment
+  }
+  return `${stem.replace(/[. ]+$/g, '') || 'lumen'}-notes.md`
 }
 
 export function slugifyFilename(title: string): string {
@@ -38,16 +82,18 @@ export function slugifyFilename(title: string): string {
  */
 export function exportBookNotesMarkdown(
   book: Book,
-  highlights: Highlight[],
-  bookmarks: Bookmark[],
+  highlights: readonly Highlight[],
+  bookmarks: readonly Bookmark[],
+  locator: 'page' | 'section' = bookCategory(book) === 'ebook' ? 'section' : 'page',
 ): string {
   const exportedIso = new Date().toISOString()
-  const tags = ['lumen-ebook', ...book.tags].map((t) => `  - "${escapeYaml(t)}"`).join('\n')
+  const tags = ['lumen-ebook', ...book.tags].map((tag) => `  - ${yamlString(tag)}`).join('\n')
+  const locatorLabel = locator === 'section' ? 'Phần' : 'Trang'
 
   const lines: string[] = [
     '---',
-    `title: "${escapeYaml(book.title)}"`,
-    `author: "${escapeYaml(book.author)}"`,
+    `title: ${yamlString(book.title)}`,
+    `author: ${yamlString(book.author)}`,
     `format: "${book.format ?? 'pdf'}"`,
     `progress: ${Math.round((book.progress.percent ?? 0) * 100)}%`,
     `exported: "${exportedIso}"`,
@@ -55,9 +101,9 @@ export function exportBookNotesMarkdown(
     tags,
     '---',
     '',
-    `# ${book.title}`,
+    `# ${escapeMarkdown(oneLine(book.title))}`,
     '',
-    `> **Tác giả:** ${book.author} · **Tiến độ:** ${Math.round((book.progress.percent ?? 0) * 100)}%`,
+    `> **Tác giả:** ${escapeMarkdown(oneLine(book.author))} · **Tiến độ:** ${Math.round((book.progress.percent ?? 0) * 100)}%`,
     '',
   ]
 
@@ -66,14 +112,14 @@ export function exportBookNotesMarkdown(
     const sorted = [...highlights].sort((a, b) => a.page - b.page || a.createdAt - b.createdAt)
     for (const hl of sorted) {
       const colorLabel = HIGHLIGHT_COLORS[hl.color]?.label ?? hl.color
-      const loc = `Trang ${hl.page}`
+      const loc = `${locatorLabel} ${hl.page}`
       lines.push(`> [!quote] ${loc} · ${colorLabel}`)
-      for (const line of hl.text.split(/\r?\n/)) {
-        lines.push(`> ${line}`)
-      }
+      for (const line of quoteMarkdown(hl.text)) lines.push(line)
       lines.push('')
       if (hl.note.trim()) {
-        lines.push(`**Ghi chú:** ${hl.note.trim()}`, '')
+        lines.push('**Ghi chú:**', '')
+        for (const line of quoteMarkdown(hl.note)) lines.push(line)
+        lines.push('')
       }
       lines.push('---', '')
     }
@@ -83,7 +129,7 @@ export function exportBookNotesMarkdown(
     lines.push(`## Dấu trang (${bookmarks.length})`, '')
     const sortedBm = [...bookmarks].sort((a, b) => a.page - b.page || a.createdAt - b.createdAt)
     for (const bm of sortedBm) {
-      lines.push(`- **Trang ${bm.page}:** ${bm.label || 'Dấu trang'}`)
+      lines.push(`- **${locatorLabel} ${bm.page}:** ${escapeMarkdown(oneLine(bm.label) || 'Dấu trang')}`)
     }
     lines.push('')
   }
